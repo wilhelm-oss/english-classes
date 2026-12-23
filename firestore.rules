@@ -40,6 +40,12 @@ service cloud.firestore {
         && 'first' in get(/databases/$(database)/documents/students/$(me())/work/$(topic)).data;
     }
 
+    match /listenKeys/{topic} {
+      allow read, write: if isTeacher();
+      allow get: if enrolled() && inMyGroup(topic)
+        && 'heard' in get(/databases/$(database)/documents/students/$(me())/work/$(topic)).data;
+    }
+
     // ---- learners ----
     match /students/{email} {
       allow read, write: if isTeacher();
@@ -50,7 +56,7 @@ service cloud.firestore {
 
       match /work/{topic} {
         function allowedKeys() {
-          return ['first', 'writing', 'practice', 'speaking', 'updatedAt'];
+          return ['first', 'writing', 'practice', 'heard', 'listening', 'speaking', 'updatedAt'];
         }
         allow read, write: if isTeacher();
         allow read: if verified() && me() == email;
@@ -59,7 +65,8 @@ service cloud.firestore {
         allow update: if enrolled() && me() == email && inMyGroup(topic)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedKeys())
           // the first set of answers can never be changed
-          && (!('first' in resource.data) || request.resource.data.first == resource.data.first);
+          && (!('first' in resource.data) || request.resource.data.first == resource.data.first)
+          && (!('heard' in resource.data) || request.resource.data.heard == resource.data.heard);
       }
 
       match /audio/{name} {
