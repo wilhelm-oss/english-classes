@@ -6,10 +6,11 @@ export const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.Media
 export const MAX_SECONDS = 120;
 
 export class Take {
-  constructor({ onText, onTime, onEnd }) { Object.assign(this, { onText, onTime, onEnd }); this.kept = ''; this.now = ''; this.chunks = []; }
+  constructor({ keep, onText, onTime, onEnd }) { Object.assign(this, { keep, onText, onTime, onEnd }); this.kept = ''; this.now = ''; this.chunks = []; }
   async start() {
     // Android phones cannot record and recognise speech at the same moment, so marking comes first there.
-    if (canRecord && !(ANDROID && canListen)) {
+    // Without the learner's yes, no recording is made at all: only the text is used.
+    if (this.keep && canRecord && !(ANDROID && canListen)) {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported?.(t));
       this.rec = new MediaRecorder(this.stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 24000 });

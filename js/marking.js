@@ -171,17 +171,19 @@ function pace(n, seconds) {
   return { wpm, tip: !wpm ? '' : wpm < 80 ? 'Your speech is slow, with long pauses. Read in groups of words, not word by word.' : wpm > 175 ? 'You speak very fast. Slow down a little and pause at commas and full stops.' : 'Your speed is comfortable to listen to.', ok: wpm >= 80 && wpm <= 175 };
 }
 /** Mark an open spoken answer. */
-export function markSpoken(spec, transcript, seconds) {
+/** The speaking part is finished with two recordings, or with one typed answer. */
+export const spokenDone = w => !!(w?.speaking?.typed || (w?.speaking?.reading && w?.speaking?.answer));
+export function markSpoken(spec, transcript, seconds, typed) {
   const n = words(transcript).length, target = spec.words;
   if (!n) return { score: 0, checks: [], errors: [], pace: pace(0, 0), found: [] };
   const found = hits(spec.re, transcript), use = Math.min(1, found.length / spec.count), len = Math.min(1, n / target), p = pace(n, seconds), errors = commonErrors(transcript);
   const uniq = new Set(words(transcript)).size;
-  let score = 45 * use + 40 * len + (p.ok ? 15 : 7) * Math.min(1, len * 2) - Math.min(10, errors.length * 5);
+  let score = 45 * use + 40 * len + (p.ok || typed ? 15 : 7) * Math.min(1, len * 2) - Math.min(10, errors.length * 5);
   if (n > 12 && uniq / n < .35) score = Math.min(score, 30);
   return {
     score: Math.max(0, Math.round(score)), errors, pace: p, found: [...new Set(found.map(x => x.toLowerCase()))],
     checks: [
-      { ok: use >= 1, text: use >= 1 ? `You used ${spec.label}.` : `Use more ${spec.label}. I heard ${found.length} of ${spec.count}.` },
+      { ok: use >= 1, text: use >= 1 ? `You used ${spec.label}.` : `Use more ${spec.label}. I found ${found.length} of ${spec.count}.` },
       { ok: len >= 1, text: len >= 1 ? `You gave a full answer: ${n} words.` : `Say more: ${n} of about ${target} words. Add a reason or an example.` },
       ...(p.tip ? [{ ok: p.ok, text: p.tip }] : []),
     ],

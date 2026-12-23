@@ -1,19 +1,21 @@
 // One lesson: watch, write, listen, speak, result.
 import { learner } from './db.js';
-import { markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
+import { spokenDone, markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
 import { Take, say, act, hush, canListen, canRecord, MAX_SECONDS } from './speech.js';
+import { advise } from './ai.js';
+import { AI } from './config.js';
 import { esc, $, $$, app, toast, chip, busy, day, thisPage } from './ui.js';
 
 let take, urls = [];
 export function leaveLesson() { take?.cancel(); take = null; hush(); urls.forEach(URL.revokeObjectURL); urls = []; }
 
-export async function lessonPage({ email, topicId, number, step, header, preview }) {
+export async function lessonPage({ email, topicId, number, step, header, preview, consent, name }) {
   const live = thisPage();
   const [topic, saved] = await Promise.all([learner.topic(topicId), preview ? null : learner.work(email, topicId)]);
   if (!topic) throw { code: 'permission-denied' };
-  const S = { email, topicId, topic, work: saved || {}, preview, key: null, practising: false, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
+  const S = { email, topicId, topic, work: saved || {}, preview, name, consent: preview ? { mic: true, keep: false, ai: AI.on } : consent || {}, key: null, practising: false, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
   live(); S.live = live; document.body.dataset.level = topic.level;
-  const done = { watch: false, write: !!S.work.first, listen: !!S.work.heard, speak: !!(S.work.speaking?.reading && S.work.speaking?.answer), result: total(S.work).percent != null };
+  const done = { watch: false, write: !!S.work.first, listen: !!S.work.heard, speak: spokenDone(S.work), result: total(S.work).percent != null };
   const T = [['watch', 'Watch'], ['write', 'Write'], ['listen', 'Listen'], ['speak', 'Speak'], ['result', 'Result']];
   app().innerHTML = `${header}<main class="lesson">
     ${preview ? '<p class="notice">Preview: this is what your learners see. Nothing you do here is saved.</p>' : ''}
@@ -23,6 +25,7 @@ export async function lessonPage({ email, topicId, number, step, header, preview
     <section id="step"></section></main>`;
   ({ watch, write, listen, speak, result })[step](S);
 }
+const careful = S => (AI.on && S.consent.ai ? '<p class="small">AI advice is on. Do not write names, addresses or private details. You may invent them.</p>' : '');
 const next = (S, to, label) => `<p class="go"><a class="btn" href="${S.base}/${to}">${label}</a></p>`;
 
 function watch(S) {
@@ -55,7 +58,7 @@ async function write(S) {
   $('#step').innerHTML = `<h2>${S.practising ? 'Practise again' : esc(S.topic.mission?.title || 'Written activity')}</h2>
     ${S.topic.mission && !S.practising ? `<p>${esc(S.topic.mission.text)}</p>` : ''}
     <p class="${S.topic.mission ? 'small' : ''}">${S.practising ? 'This is extra practice. Your grade does not change.' : 'Your first answers count for your grade, so check them before you hand them in. You can practise again afterwards.'}</p>
-    <form id="w" novalidate>${html}<p class="go"><button class="btn">${S.practising ? 'Check my answers' : 'Hand in and see my result'}</button></p><p id="warn" class="warn" hidden></p></form>`;
+    ${careful(S)}<form id="w" novalidate>${html}<p class="go"><button class="btn">${S.practising ? 'Check my answers' : 'Hand in and see my result'}</button></p><p id="warn" class="warn" hidden></p></form>`;
   const form = $('#w');
   const collect = () => { const a = {}; S.topic.questions.forEach((q, i) => { const v = $$(`[data-q="${i}"]`, form).map(x => x.value.trim()); a[i] = v.length > 1 ? v : v[0]; }); return a; };
   const count = () => { $('#count').textContent = (($('textarea', form).value.match(/[\p{L}\p{N}'’-]+/gu)) || []).length; }; count();
@@ -91,7 +94,9 @@ async function showWriting(S, answers, practice) {
   const r = await mark(S, answers); S.live(); S.practising = false;
   $('#step').innerHTML = `<div class="score"><strong>${r.percent}%</strong><div><h2>${practice ? 'Practice result' : 'Your written activity'}</h2><p>${r.percent >= 80 ? 'Strong work. Read the notes on anything you missed.' : r.percent >= 60 ? 'A good base. Read the notes below, then practise again.' : 'Read each note, watch the video again, and then practise again.'}</p></div></div>
     ${writingReport(S.topic, answers, r)}
+    <div id="ai-writing"></div>
     <p class="go"><a class="btn" href="${S.base}/listen">Go to the listening activity</a> <button class="btn ghost" id="again">Practise again</button></p>`;
+  if (!practice) { const i = S.topic.questions.findIndex(q => q.type === 'free'); if (i >= 0) aiBox(S, 'writing', S.topic.questions[i].ask, answers?.[i]); }
   $('#again').onclick = () => { S.practising = true; write(S); scrollTo(0, 0); };
   scrollTo(0, 0);
   if (!practice && !S.preview && S.work.first && !S.work.writing) { S.work.writing = { percent: r.percent }; learner.save(S.email, S.topicId, { writing: { percent: r.percent } }).catch(() => {}); }
@@ -147,13 +152,17 @@ async function showListening(S) {
 // ---------- speak ----------
 const PARTS = { reading: 'Read the text aloud', answer: 'Answer in your own words' };
 function speak(S) {
-  const s = S.work.speaking || {};
+  const s = S.work.speaking || {}, c = S.consent;
+  if (S.typing ?? (!c.mic || s.typed || !(canListen || (canRecord && c.keep)))) return typed(S);
   $('#step').innerHTML = `<h2>Speaking activity</h2>
     <p>${canListen ? 'Press Record, speak clearly, and press Stop. You get your mark straight away. You can record again; your best result counts.' : canRecord ? 'This browser cannot mark speech. Open the site in Chrome, Edge or Safari for an instant mark, or record here and Wilhelm will listen and mark it.' : 'This browser cannot record. Please open the site in Chrome, Edge or Safari.'}</p>
-    ${canListen ? '<p class="small">Your browser’s speech service (for example Google in Chrome) turns your voice into text. The recording is saved so that Wilhelm can listen to it.</p>' : ''}
+    <p class="small">${canListen ? 'Your browser’s speech service (for example Google in Chrome) turns your voice into text. ' : ''}${c.keep ? 'Your recording is kept for Wilhelm, as you chose.' : 'No recording is made, as you chose.'} ${S.preview ? '' : '<a href="#/choices">Change my choices</a>'}</p>
+    ${careful(S)}<p><button type="button" class="link" id="type">I do not want to use my voice today. Let me type.</button></p>
     <div class="part" id="p-reading"><h3>1. ${PARTS.reading}</h3><p class="passage">${esc(S.topic.passage)}</p>${panel('reading')}</div>
     <div class="part" id="p-answer"><h3>2. ${PARTS.answer}</h3><p class="ask">${esc(S.topic.speaking.ask)}</p><p class="small">Speak for 30 to 60 seconds. Try to use ${esc(S.topic.speaking.spec.label)}.</p>${panel('answer')}</div>
-    <div id="after"></div>`;
+    <div id="ai-speaking"></div><div id="after"></div>`;
+  $('#type').onclick = () => { leaveLesson(); S.typing = true; speak(S); };
+  if (s.answer?.transcript) aiBox(S, 'speaking', S.topic.speaking.ask, s.answer.transcript, false);
   for (const p of Object.keys(PARTS)) { wire(S, p); if (s[p]) report(S, p, s[p], true); }
   after(S);
 }
@@ -167,6 +176,7 @@ function wire(S, p) {
     if (take) { btn.disabled = true; btn.textContent = 'Marking…'; return take.stop(); }
     hush(); live.textContent = ''; $('.report', box).innerHTML = '';
     take = new Take({
+      keep: S.consent.keep,
       onText: (t, mid) => { live.innerHTML = `${esc(t)} <i>${esc(mid)}</i>`; },
       onTime: s => { time.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')} of ${MAX_SECONDS / 60}:00`; },
       onEnd: async out => { take = null; live.textContent = ''; time.textContent = ''; try { await finish(S, p, out); } catch (e) { console.error(e); toast('Your result could not be saved. Check your connection and record again.', true); } idle(); },
@@ -190,14 +200,61 @@ async function finish(S, p, out) {
   r = { ...r, transcript: out.transcript, seconds: out.seconds };
   const old = S.work.speaking?.[p], better = !old || (r.score ?? -1) >= (old.score ?? -1);
   report(S, p, r, false, out.blob);
+  if (p === 'answer' && r.transcript && better) { if (S.work.ai) delete S.work.ai.speaking; aiBox(S, 'speaking', S.topic.speaking.ask, r.transcript); }
   if (S.preview) { S.work.speaking = { ...S.work.speaking, [p]: r }; S.work.speaking.percent = pct(S.work.speaking); return after(S); }
   if (!better) return toast(r.score == null ? `Your marked result, ${old.score}%, still counts.` : `You got ${r.score}% this time. Your best result, ${old.score}%, still counts.`);
+  if (!out.blob && old?.audio) await learner.dropAudio(S.email, `${S.topicId}_${p}`).catch(() => {}); // the old recording no longer matches
   if (out.blob) {
     if (out.blob.size < 940000) { await learner.saveAudio(S.email, `${S.topicId}_${p}`, out.blob, out.seconds); r.audio = true; }
     else toast('Your mark is saved. The recording was too long to keep.');
   }
-  const sp = { ...S.work.speaking, [p]: r }; sp.percent = pct(sp);
+  r.audio ??= false; const sp = { ...S.work.speaking, [p]: r, typed: false }; sp.percent = pct(sp);
   await learner.save(S.email, S.topicId, { speaking: sp }); S.work.speaking = sp; after(S);
+}
+/** The speaking task without a voice: the learner types the answer. It counts exactly the same. */
+function typed(S) {
+  const s = S.work.speaking || {}, was = s.typed ? s.answer?.transcript : '', voice = S.consent.mic && (canListen || (canRecord && S.consent.keep));
+  $('#step').innerHTML = `<h2>Speaking activity, without recording</h2><p>Nothing is recorded here. Your typed answer counts the same as a spoken one.</p>
+    ${voice ? '<p><button type="button" class="link" id="voice">Use my voice instead</button></p>' : S.preview ? '' : '<p class="small">Would you like to use your voice? <a href="#/choices">Change my choices</a></p>'}
+    <div class="part"><h3>1. Read aloud, only for you</h3><p class="passage">${esc(S.topic.passage)}</p><p><button type="button" class="btn ghost" id="model">Listen to the text</button></p><p class="small">Listen, then read it aloud. Nobody hears you, and it is not marked.</p></div>
+    <div class="part"><h3>2. Type what you would say</h3><p class="ask">${esc(S.topic.speaking.ask)}</p><form id="t" novalidate><textarea rows="6" aria-label="Your answer" spellcheck="false">${esc(was)}</textarea><p class="small">Aim for about ${S.topic.speaking.spec.words} words. Try to use ${esc(S.topic.speaking.spec.label)}.</p>${careful(S)}<p class="go"><button class="btn">Mark my answer</button></p></form></div>
+    <div class="report" id="tr"></div><div id="ai-speaking"></div><div id="after"></div>`;
+  const show = r => { $('#tr').innerHTML = `<div class="score small"><strong>${r.score}%</strong><p>${r.score >= 85 ? 'Clear and strong.' : r.score >= 65 ? 'Good. The notes show what to improve.' : 'Keep going. Follow the notes and try again.'}</p></div>${speakingChecks(S.topic, 'answer', r)}`; };
+  $('#model').onclick = () => { if (speechSynthesis?.speaking) return hush(); if (!say(S.topic.passage)) toast('This browser has no reading voice.', true); };
+  $('#voice')?.addEventListener('click', () => { S.typing = false; speak(S); });
+  if (was) { show(s.answer); aiBox(S, 'speaking', S.topic.speaking.ask, was, false); } after(S);
+  $('#t').onsubmit = e => {
+    e.preventDefault(); const text = $('#t textarea').value.trim(); if (!text) return toast('Write your answer first.', true);
+    const r = { score: markSpoken(S.topic.speaking.spec, text, 0, true).score, transcript: text, typed: true, audio: false }, old = s.typed ? S.work.speaking.answer : null; show(r);
+    if (old && r.score < old.score) return toast(`You got ${r.score}% this time. Your best result, ${old.score}%, still counts.`);
+    busy($('#t .btn'), 'Marking…', async () => {
+      const sp = { answer: r, typed: true, percent: r.score }; if (S.work.ai) delete S.work.ai.speaking;
+      if (!S.preview) { if (S.work.speaking?.answer?.audio) await learner.dropAudio(S.email, `${S.topicId}_answer`).catch(() => {}); await learner.save(S.email, S.topicId, { speaking: sp }); }
+      S.work.speaking = { ...S.work.speaking, ...sp }; after(S); aiBox(S, 'speaking', S.topic.speaking.ask, text);
+    });
+  };
+}
+export function aiReport(a) {
+  const bar = (n, v) => `<li><span>${n}</span><b>${v}%</b></li>`;
+  return `<div class="ai"><h3>AI advice <span class="small">${a.mark}%, not part of your grade</span></h3><ul class="aim">${bar('Task', a.task)}${bar('Grammar', a.grammar)}${bar('Vocabulary', a.vocabulary)}${bar('Flow', a.flow)}</ul>
+    ${a.good ? `<p>${esc(a.good)}</p>` : ''}${a.fixes?.length ? `<ul class="fixes">${a.fixes.map(f => `<li><s>${esc(f.from)}</s> <strong>${esc(f.to)}</strong><br><span class="small">${esc(f.why)}</span></li>`).join('')}</ul>` : ''}${a.next ? `<p><strong>Practise next:</strong> ${esc(a.next)}</p>` : ''}
+    <p class="small">Written by Google’s AI, which can make mistakes. If you are not sure, ask Wilhelm.</p></div>`;
+}
+/** Ask the AI about one answer, only if the learner said yes. The result is saved with the lesson. */
+async function aiBox(S, part, task, answer, ask = true) {
+  const box = $('#ai-' + part); if (!box) return;
+  const have = S.work.ai?.[part]; if (have) { box.innerHTML = aiReport(have); return; }
+  if (!AI.on || !S.consent.ai || (answer || '').trim().split(/\s+/).length < 4) return;
+  const go = async () => {
+    box.innerHTML = '<div class="ai"><p class="small">The AI is reading your answer…</p></div>';
+    try {
+      const a = await advise({ topic: S.topic.title, level: S.topic.level, task, answer, spoken: part === 'speaking' && !S.work.speaking?.typed, name: S.name || '' });
+      S.work.ai = { ...S.work.ai, [part]: a }; if (box.isConnected) box.innerHTML = aiReport(a);
+      if (!S.preview) await learner.save(S.email, S.topicId, { ai: { [part]: a } });
+    } catch (e) { console.warn(e); if (!box.isConnected) return; box.innerHTML = '<div class="ai"><p>The free AI is busy or not available. Your mark is not affected.</p><p><button type="button" class="btn ghost sm">Ask the AI again</button></p></div>'; $('button', box).onclick = go; }
+  };
+  if (ask) return go();
+  box.innerHTML = '<p><button type="button" class="btn ghost sm">Get AI advice on this answer</button></p>'; $('button', box).onclick = go;
 }
 export function speakingChecks(topic, p, r) {
   if (r.waiting) return `<p>Wilhelm will listen to this recording and give you a mark.</p>`;
@@ -207,8 +264,8 @@ export function speakingChecks(topic, p, r) {
       <ul class="checks"><li class="${m.accuracy >= 85 ? 'ok' : 'no'}">I understood ${m.accuracy}% of the words.</li>${m.pace.tip ? `<li class="${m.pace.ok ? 'ok' : 'no'}">${esc(m.pace.tip)} (${m.pace.wpm} words a minute)</li>` : ''}</ul>
       ${m.missed.length ? `<p>Practise these words. Press one to hear it, then say it.</p><p class="words">${m.missed.slice(0, 16).map(w => `<button type="button" data-say="${esc(w)}">${esc(w)}</button>`).join('')}</p>` : ''}`;
   }
-  const m = markSpoken(topic.speaking.spec, r.transcript, r.seconds);
-  return `<p class="small">What I heard</p><blockquote>${esc(r.transcript)}</blockquote>
+  const m = markSpoken(topic.speaking.spec, r.transcript, r.seconds, r.typed);
+  return `<p class="small">${r.typed ? 'Your typed answer' : 'What I heard'}</p><blockquote>${esc(r.transcript)}</blockquote>
     <ul class="checks">${m.checks.map(c => `<li class="${c.ok ? 'ok' : 'no'}">${esc(c.text)}</li>`).join('')}${m.errors.map(e => `<li class="no">“${esc(e.found)}”: ${esc(e.tip)}</li>`).join('')}</ul>`;
 }
 function report(S, p, r, saved, blob) {
@@ -219,7 +276,7 @@ function report(S, p, r, saved, blob) {
   $$('[data-say]', box).forEach(b => (b.onclick = () => say(b.dataset.say, .8)));
   $('.play', box)?.addEventListener('click', e => busy(e.target, 'Loading…', async () => { const a = await learner.audio(S.email, `${S.topicId}_${p}`); if (!a) return toast('This recording is not available.', true); const u = URL.createObjectURL(a); urls.push(u); const el = document.createElement('audio'); el.controls = true; el.src = u; e.target.replaceWith(el); el.play(); }));
 }
-function after(S) { const s = S.work.speaking || {}, el = $('#after'); if (el) el.innerHTML = s.reading && s.answer ? next(S, 'result', 'See my result') : ''; }
+function after(S) { const s = S.work.speaking || {}, el = $('#after'); if (el) el.innerHTML = spokenDone(S.work) ? next(S, 'result', 'See my result') : ''; }
 
 // ---------- result ----------
 export function advice(topic, work, writing, heard) {
@@ -233,13 +290,13 @@ export function advice(topic, work, writing, heard) {
   }
   if (heard && heard.percent < 80) out.push('Play the listening again and follow the text. Then listen once more without it.');
   if (s.reading?.transcript) { const m = markReading(topic.passage, s.reading.transcript, s.reading.seconds); if (m.missed.length) out.push(`Practise saying: ${m.missed.slice(0, 6).join(', ')}.`); if (!m.pace.ok && m.pace.tip) out.push(m.pace.tip); }
-  if (s.answer?.transcript) { const m = markSpoken(topic.speaking.spec, s.answer.transcript, s.answer.seconds); m.checks.slice(0, 2).filter(c => !c.ok).forEach(c => out.push(c.text)); m.errors.forEach(e => out.push(e.tip)); }
+  if (s.answer?.transcript) { const m = markSpoken(topic.speaking.spec, s.answer.transcript, s.answer.seconds, s.answer.typed); m.checks.slice(0, 2).filter(c => !c.ok).forEach(c => out.push(c.text)); m.errors.forEach(e => out.push(e.tip)); }
   return [...new Set(out)].slice(0, 8);
 }
 async function result(S) {
   const w = S.work, t = total(w);
-  if (w.first == null || !w.heard || !w.speaking?.reading || !w.speaking?.answer) {
-    const todo = [w.first == null && ['write', 'Do the written activity'], !w.heard && ['listen', 'Do the listening activity'], !(w.speaking?.reading && w.speaking?.answer) && ['speak', 'Do both speaking tasks']].filter(Boolean);
+  if (w.first == null || !w.heard || !spokenDone(w)) {
+    const todo = [w.first == null && ['write', 'Do the written activity'], !w.heard && ['listen', 'Do the listening activity'], !spokenDone(w) && ['speak', 'Do the speaking activity']].filter(Boolean);
     $('#step').innerHTML = `<h2>Your result</h2><p>You will see your grade here when everything is done.</p><ul class="todo">${todo.map(([h, x]) => `<li><a href="${S.base}/${h}">${x}</a></li>`).join('')}</ul>`; return;
   }
   const [r, h] = await Promise.all([mark(S, w.first), markHeard(S, w.heard)]); S.live(); const g = grade(t.percent), tips = advice(S.topic, w, r, h), n = w.teacher;

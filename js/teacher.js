@@ -1,7 +1,8 @@
 // Teacher area: learners, results, lessons.
 import { teacher, learner } from './db.js';
-import { markWriting, markListening, total, grade } from './marking.js';
-import { writingReport, listeningReport, script, speakingChecks, advice } from './lesson.js';
+import { choicesOf, consentLine } from './consent.js';
+import { spokenDone, markWriting, markListening, total, grade } from './marking.js';
+import { writingReport, listeningReport, script, speakingChecks, aiReport, advice } from './lesson.js';
 import { editPage } from './editor.js';
 import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage } from './ui.js';
 
@@ -50,7 +51,7 @@ async function learnersTab(frame, courses) {
     $('[data-a=pause]', r).onclick = e => busy(e.target, 'Saving…', async () => { await teacher.updateStudent(s.email, { active: !s.active }); await again(); });
     twoStep($('[data-a=del]', r), 'Remove with all work?', async () => { await teacher.removeStudent(s.email); toast('Removed.'); await again(); });
     $('[data-a=invite]', r).onclick = async () => {
-      const text = `Hello${s.name ? ' ' + s.name.split(' ')[0] : ''},\n\nYour English assignments are ready. After each lesson you can watch a short video, write, listen and record your voice. You see your result straight away.\n\n1. Open ${site()}\n2. Press “Continue with Google”, or “First time? Create your password”.\n3. Use this email: ${s.email}\n\nPlease use Chrome, Edge or Safari so that the microphone works.\n\nWilhelm`;
+      const text = `Hello${s.name ? ' ' + s.name.split(' ')[0] : ''},\n\nYour English assignments are ready. After each lesson you can watch a short video, write, listen and record your voice. You see your result straight away.\n\n1. Open ${site()}\n2. Press “Continue with Google”, or “First time? Create your password”.\n3. Use this email: ${s.email}\n\nYou choose whether to use your voice or type your answers. For the microphone, please use Chrome, Edge or Safari.\n\nWilhelm`;
       try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into WhatsApp or an email.'); } catch { toast('The browser did not allow copying.', true); }
     };
   });
@@ -62,7 +63,7 @@ function check(w) {
   const r = w.first ? markWriting(t.questions, k.items, w.first) : null, h = w.heard && listenKeys[w.id] ? markListening(t.listen?.questions || [], listenKeys[w.id].items, w.heard) : null;
   return { w, r, h, t: total({ ...w, writing: r && { percent: r.percent }, listening: h && { percent: h.percent } }) };
 }
-const SKILLS = { writing: 'Writing', listening: 'Listening', speaking: 'Speaking' }, MEDIA = { writing: w => w.first, listening: w => w.heard, speaking: w => w.speaking?.reading && w.speaking?.answer };
+const SKILLS = { writing: 'Writing', listening: 'Listening', speaking: 'Speaking' }, MEDIA = { writing: w => w.first, listening: w => w.heard, speaking: spokenDone };
 const mean = a => { a = a.filter(x => x != null); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
 const daysSince = t => { const d = t?.toDate ? t.toDate() : t ? new Date(t) : null; return d ? Math.floor((Date.now() - d) / 864e5) : null; };
 /** What is still to do in one lesson, in words. */
@@ -84,7 +85,7 @@ async function resultsTab(frame, courses, id) {
   const c = courses.find(x => x.id === id) || courses.find(x => students.some(s => s.course === x.id)) || courses[0];
   const mine = students.filter(s => s.course === c.id).sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
   const W = {}; works.forEach(w => ((W[w.email] ??= {})[w.id] = check(w)));
-  const rows = mine.map(x => summary(x, c.lessons, W[x.email])), help = rows.filter(x => x.why.length), wait = rows.flatMap(r => r.cells.map((x, i) => x && x.w.speaking?.reading && x.w.speaking?.answer && x.t.speaking == null ? { s: r.s, l: c.lessons[i] } : null).filter(Boolean));
+  const rows = mine.map(x => summary(x, c.lessons, W[x.email])), help = rows.filter(x => x.why.length), wait = rows.flatMap(r => r.cells.map((x, i) => x && spokenDone(x.w) && x.t.speaking == null ? { s: r.s, l: c.lessons[i] } : null).filter(Boolean));
   const link = x => `<a href="#/learner/${encodeURIComponent(x.email)}">${esc(x.name || x.email)}</a>`;
   frame(`<div class="bar"><h1>Results</h1><label class="inline">Group<select id="g">${options(courses, c.id)}</select></label><button class="btn ghost" id="csv" ${rows.length ? '' : 'disabled'}>Download for Excel</button></div>
     ${wait.length ? `<div class="key"><h3>Recordings to mark</h3><ul>${wait.map(x => `<li><a href="#/work/${encodeURIComponent(x.s.email)}/${x.l.id}">${esc(x.s.name || x.s.email)}, ${esc(x.l.title)}</a></li>`).join('')}</ul></div>` : ''}
@@ -107,6 +108,7 @@ async function learnerPage(frame, courses, email) {
   const weak = [...new Set(r.cells.flatMap(x => x?.r?.items.filter(m => m.type !== 'free' && (m.state === 'wrong')).map(m => m.why) || []))].slice(0, 8);
   const words = [...new Set(r.cells.flatMap(x => x?.w.speaking?.reading?.missed || []))].slice(0, 14);
   frame(`<p class="crumb"><a href="#/results/${c.id}">Results</a></p><h1>${esc(s.name || s.email)}</h1><p>${esc(c.name)}. ${r.n} of ${c.lessons.length} lessons finished. Last visit: ${day(s.lastSeen) || 'not yet'}.</p>
+    <p class="notice">${choicesOf(s).basic ? `This learner’s choices (${day(s.consent.at)}): ${consentLine(choicesOf(s))}` : 'This learner has not answered the consent questions yet.'}</p>
     ${r.why.length ? `<div class="help"><h3>Needs support</h3><ul>${r.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <dl class="bars"><dt>Average</dt><dd><i style="width:${r.avg ?? 0}%"></i><span>${r.avg == null ? '–' : r.avg + '%'}</span></dd>${Object.keys(SKILLS).map(k => `<dt>${SKILLS[k]}</dt><dd><i style="width:${r.skill[k] ?? 0}%"></i><span>${r.skill[k] == null ? '–' : r.skill[k] + '%'}</span></dd>`).join('')}</dl>
     <h2>Still to do (${pend.length})</h2>${pend.length ? `<ul class="pend">${pend.map(l => { const x = r.cells[c.lessons.indexOf(l)], m = missing(x?.w); return `<li><strong>${esc(l.title)}</strong> <span class="small">${!x ? 'not started' : m.length ? m.join(', ') : 'recording waiting for your mark'}</span></li>`; }).join('')}</ul>` : '<p>Everything is finished.</p>'}
@@ -119,7 +121,7 @@ async function workPage(frame, courses, email, topicId) {
   const [s, w] = await Promise.all([learner.profile(email), learner.work(email, topicId)]), topic = topics[topicId];
   if (!s || !w || !topic) return frame('<h1>Nothing here yet</h1><p><a href="#/results">Back to results</a></p>');
   const { r, h, t } = check(w), g = grade(t.percent), sp = w.speaking || {}, tips = advice(topic, w, r, h);
-  const part = (p, title) => sp[p] ? `<div class="part"><h3>${title}${sp[p].score != null ? `: ${sp[p].score}%` : ''}</h3>${sp[p].audio ? `<button class="btn ghost" data-play="${p}">Play the recording</button>` : '<p class="small">No recording was saved. Android phones send only the text.</p>'}${sp[p].transcript ? speakingChecks(topic, p, sp[p]) : ''}</div>` : `<p>${title}: not done yet.</p>`;
+  const part = (p, title) => sp[p] ? `<div class="part"><h3>${title}${sp[p].score != null ? `: ${sp[p].score}%` : ''}</h3>${sp[p].audio ? `<button class="btn ghost" data-play="${p}">Play the recording</button>` : `<p class="small">${sp[p].typed ? 'Typed answer. The learner did not use a voice.' : 'No recording: the learner chose not to keep one, or used an Android phone.'}</p>`}${sp[p].transcript ? speakingChecks(topic, p, sp[p]) : ''}</div>` : `<p>${title}: not done yet.</p>`;
   frame(`<p class="crumb"><a href="#/results/${s.course}">Results</a> / <a href="#/learner/${encodeURIComponent(email)}">${esc(s.name || s.email)}</a></p><h1>${esc(s.name || s.email)}</h1><p>${esc(topic.title)}, ${topic.level}. Last change ${day(w.updatedAt)}.</p>
     <div class="final">${g ? chip(g) : ''}<div><h2>${t.percent == null ? 'Not finished' : t.percent + '%'}</h2><p>Writing ${t.writing ?? '–'}%, listening ${t.listening ?? '–'}%, speaking ${t.speaking ?? '–'}%${w.practice ? `, best practice score ${w.practice.percent}%` : ''}</p></div></div>
     <form id="note" class="card"><h2>Your note</h2><label>Message to the learner<textarea id="msg" rows="3">${esc(w.teacher?.note)}</textarea></label>
@@ -128,7 +130,7 @@ async function workPage(frame, courses, email, topicId) {
     ${tips.length ? `<h2>What the system recommended</h2><ul class="tips">${tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     <h2>Written activity</h2>${r ? writingReport(topic, w.first, r) : '<p>Not done yet.</p>'}
     <h2>Listening activity</h2>${h ? `${listeningReport(topic, w.heard, h)}<details><summary>Read the script</summary>${script(listenKeys[topicId].script)}</details>` : '<p>Not done yet.</p>'}
-    <h2>Speaking activity</h2>${part('reading', 'Reading aloud')}${part('answer', 'Open answer')}`);
+    <h2>Speaking activity</h2>${sp.typed ? part('answer', 'Open answer') : part('reading', 'Reading aloud') + part('answer', 'Open answer')}${w.ai ? `<h2>AI advice</h2>${w.ai.writing ? `<h3>On the text</h3>${aiReport(w.ai.writing)}` : ''}${w.ai.speaking ? `<h3>On the open answer</h3>${aiReport(w.ai.speaking)}` : ''}` : ''}`);
   $('#note').onsubmit = e => { e.preventDefault(); const v = $('#mk').value, n = v === '' ? null : Math.max(0, Math.min(100, Math.round(+v))); busy($('#note .btn'), 'Saving…', async () => { await teacher.note(email, topicId, { note: $('#msg').value.trim(), speaking: n }); toast('Saved. The learner sees it in the result.'); await workPage(frame, courses, email, topicId); }); };
   twoStep($('#reset'), 'Delete this work?', async () => { await teacher.resetWork(email, topicId); toast('Cleared. The learner can do it again.'); location.hash = `#/results/${s.course}`; });
   $$('[data-play]').forEach(b => (b.onclick = () => busy(b, 'Loading…', async () => { const a = await learner.audio(email, `${topicId}_${b.dataset.play}`); if (!a) return toast('This recording is not available.', true); const el = document.createElement('audio'); el.controls = true; el.src = URL.createObjectURL(a); b.replaceWith(el); el.play().catch(() => {}); })));

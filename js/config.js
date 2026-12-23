@@ -8,3 +8,6 @@ export const firebaseConfig = {
   projectId: 'online-english-lessons-e927d',
   appId: '1:4551810180:web:5a218ae3a57d9e7c0576d1',
 };
+
+// AI advice: Google's free Gemini service. Set on to false to switch it off for everybody.
+export const AI = { on: false, models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'], siteKey: '' };

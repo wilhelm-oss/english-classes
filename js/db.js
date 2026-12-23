@@ -24,6 +24,14 @@ export const session = {
 
 export const learner = {
   profile: e => read(student(e)),
+  /** Save the choices, and add a dated copy that nobody but the teacher can remove. */
+  consent: async (e, c) => {
+    const at = F.serverTimestamp(), b = F.writeBatch(fs);
+    b.update(student(e), { consent: { ...c, at }, lastSeen: at }); b.set(F.doc(F.collection(fs, 'students', e, 'consents')), { ...c, at });
+    await b.commit();
+  },
+  wipeAudio: async e => { const d = (await F.getDocs(F.collection(fs, 'students', e, 'audio'))).docs; for (const x of d) await F.deleteDoc(x.ref); return d.length; },
+  dropAudio: (e, name) => F.deleteDoc(F.doc(fs, 'students', e, 'audio', name)),
   seen: e => F.updateDoc(student(e), { lastSeen: F.serverTimestamp() }),
   course: id => read(F.doc(fs, 'courses', id)),
   topic: id => read(F.doc(fs, 'topics', id)),
@@ -48,7 +56,7 @@ export const teacher = {
   addStudent: (e, data) => F.setDoc(student(e), { email: e, active: true, addedAt: F.serverTimestamp(), ...data }, { merge: true }),
   updateStudent: (e, data) => F.updateDoc(student(e), data),
   removeStudent: async e => {
-    for (const part of ['work', 'audio']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
+    for (const part of ['work', 'audio', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
     await F.deleteDoc(student(e));
   },
   note: (e, t, data) => F.setDoc(workDoc(e, t), { teacher: { ...data, at: F.serverTimestamp() } }, { merge: true }),
