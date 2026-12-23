@@ -55,4 +55,15 @@ export function say(text, rate = .92) {
   for (const part of text.match(/[^.!?]+[.!?]*/g) || [text]) { const u = new SpeechSynthesisUtterance(part.trim()); u.lang = 'en-US'; u.rate = rate; if (pick) u.voice = pick; speechSynthesis.speak(u); }
   return true;
 }
+/** Read a script aloud, one voice per speaker. Used when a lesson has no recording. */
+export function act(lines) {
+  if (!window.speechSynthesis) return false;
+  speechSynthesis.cancel();
+  const v = speechSynthesis.getVoices().filter(x => /^en[-_]/i.test(x.lang)), who = [];
+  for (const line of lines) {
+    const m = line.match(/^([^:]{1,20}): (.+)$/) || [0, '', line]; let n = who.indexOf(m[1]); if (n < 0) n = who.push(m[1]) - 1;
+    for (const part of m[2].match(/[^.!?]+[.!?]*/g) || [m[2]]) { const u = new SpeechSynthesisUtterance(part.trim()); u.lang = 'en-US'; u.rate = .92; u.pitch = n % 2 ? .8 : 1.15; if (v.length) u.voice = v[n % v.length]; speechSynthesis.speak(u); }
+  }
+  return true;
+}
 export const hush = () => window.speechSynthesis?.cancel();

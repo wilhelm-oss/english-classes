@@ -1,7 +1,7 @@
-// One lesson: watch, write, speak, result.
+// One lesson: watch, write, listen, speak, result.
 import { learner } from './db.js';
-import { markWriting, markReading, markSpoken, total, grade } from './marking.js';
-import { Take, say, hush, canListen, canRecord, MAX_SECONDS } from './speech.js';
+import { markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
+import { Take, say, act, hush, canListen, canRecord, MAX_SECONDS } from './speech.js';
 import { esc, $, $$, app, toast, chip, busy, day, thisPage } from './ui.js';
 
 let take, urls = [];
@@ -13,21 +13,22 @@ export async function lessonPage({ email, topicId, number, step, header, preview
   if (!topic) throw { code: 'permission-denied' };
   const S = { email, topicId, topic, work: saved || {}, preview, key: null, practising: false, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
   live(); S.live = live; document.body.dataset.level = topic.level;
-  const done = { watch: false, write: !!S.work.first, speak: !!S.work.speaking, result: total(S.work).percent != null };
-  const T = [['watch', 'Watch'], ['write', 'Write'], ['speak', 'Speak'], ['result', 'Result']];
+  const done = { watch: false, write: !!S.work.first, listen: !!S.work.heard, speak: !!(S.work.speaking?.reading && S.work.speaking?.answer), result: total(S.work).percent != null };
+  const T = [['watch', 'Watch'], ['write', 'Write'], ['listen', 'Listen'], ['speak', 'Speak'], ['result', 'Result']];
   app().innerHTML = `${header}<main class="lesson">
     ${preview ? '<p class="notice">Preview: this is what your learners see. Nothing you do here is saved.</p>' : ''}
     <p class="crumb"><a href="${preview ? '#/lessons' : '#/'}">${preview ? 'Lessons' : 'Assignments'}</a></p>
     <h1>${number ? `<span class="num">${number}</span>` : ''}${esc(topic.title)}</h1>
     <nav class="steps" aria-label="Steps">${T.map(([id, n]) => `<a href="${S.base}/${id}" ${id === step ? 'aria-current="step"' : ''} class="${done[id] ? 'done' : ''}">${n}</a>`).join('')}</nav>
     <section id="step"></section></main>`;
-  ({ watch, write, speak, result })[step](S);
+  ({ watch, write, listen, speak, result })[step](S);
 }
 const next = (S, to, label) => `<p class="go"><a class="btn" href="${S.base}/${to}">${label}</a></p>`;
 
 function watch(S) {
   const v = S.topic.video;
-  $('#step').innerHTML = `<h2>Watch the video</h2>
+  const m = S.topic.mission;
+  $('#step').innerHTML = `${m ? `<div class="mission"><h2>${esc(m.title)}</h2><p>${esc(m.text)}</p></div>` : ''}<h2>Watch the video</h2>
     <p>Watch it once to understand the idea. Watch again and note one example you could use yourself.</p>
     <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?rel=0" title="${esc(v.title)}" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="lazy"></iframe></div>
     <p class="small">${esc(v.title)}, ${esc(v.channel)}, ${esc(v.length)}. <a href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">Open on YouTube</a></p>
@@ -51,8 +52,9 @@ async function write(S) {
     else if (q.type === 'rewrite') html += `<div class="q"><b>${i + 1}</b><div><p>${esc(q.ask)}</p><p class="from">${esc(q.from)}</p><input class="wide" data-q="${i}" type="text" aria-label="Your sentence, question ${i + 1}" autocomplete="off" spellcheck="false" value="${val(0)}"></div></div>`;
     else html += `<div class="q"><b>${i + 1}</b><div><p>${esc(q.ask)}</p><textarea data-q="${i}" rows="6" aria-label="Your text, question ${i + 1}" spellcheck="false">${val(0)}</textarea><p class="small"><span id="count">0</span> words. Aim for ${q.spec.min} or more.</p></div></div>`;
   });
-  $('#step').innerHTML = `<h2>${S.practising ? 'Practise again' : 'Written activity'}</h2>
-    <p>${S.practising ? 'This is extra practice. Your grade does not change.' : 'Your first answers count for your grade, so check them before you hand them in. You can practise again afterwards.'}</p>
+  $('#step').innerHTML = `<h2>${S.practising ? 'Practise again' : esc(S.topic.mission?.title || 'Written activity')}</h2>
+    ${S.topic.mission && !S.practising ? `<p>${esc(S.topic.mission.text)}</p>` : ''}
+    <p class="${S.topic.mission ? 'small' : ''}">${S.practising ? 'This is extra practice. Your grade does not change.' : 'Your first answers count for your grade, so check them before you hand them in. You can practise again afterwards.'}</p>
     <form id="w" novalidate>${html}<p class="go"><button class="btn">${S.practising ? 'Check my answers' : 'Hand in and see my result'}</button></p><p id="warn" class="warn" hidden></p></form>`;
   const form = $('#w');
   const collect = () => { const a = {}; S.topic.questions.forEach((q, i) => { const v = $$(`[data-q="${i}"]`, form).map(x => x.value.trim()); a[i] = v.length > 1 ? v : v[0]; }); return a; };
@@ -89,11 +91,57 @@ async function showWriting(S, answers, practice) {
   const r = await mark(S, answers); S.live(); S.practising = false;
   $('#step').innerHTML = `<div class="score"><strong>${r.percent}%</strong><div><h2>${practice ? 'Practice result' : 'Your written activity'}</h2><p>${r.percent >= 80 ? 'Strong work. Read the notes on anything you missed.' : r.percent >= 60 ? 'A good base. Read the notes below, then practise again.' : 'Read each note, watch the video again, and then practise again.'}</p></div></div>
     ${writingReport(S.topic, answers, r)}
-    <p class="go"><a class="btn" href="${S.base}/speak">Go to the speaking activity</a> <button class="btn ghost" id="again">Practise again</button></p>`;
+    <p class="go"><a class="btn" href="${S.base}/listen">Go to the listening activity</a> <button class="btn ghost" id="again">Practise again</button></p>`;
   $('#again').onclick = () => { S.practising = true; write(S); scrollTo(0, 0); };
   scrollTo(0, 0);
   if (!practice && !S.preview && S.work.first && !S.work.writing) { S.work.writing = { percent: r.percent }; learner.save(S.email, S.topicId, { writing: { percent: r.percent } }).catch(() => {}); }
   return r;
+}
+
+// ---------- listen ----------
+const markHeard = async (S, a) => { S.listenKey ??= await learner.listenKey(S.topicId); return markListening(S.topic.listen.questions, S.listenKey.items, a); };
+function player(S) {
+  const l = S.topic.listen;
+  if (l.audio) return `<audio controls preload="metadata" src="${esc(l.audio)}">Your browser cannot play this recording.</audio>`;
+  return '<p><button class="btn ghost" id="act" type="button">Play the conversation</button></p>';
+}
+function playable(S) { const b = $('#act'); if (b) b.onclick = () => { if (speechSynthesis?.speaking) return hush(); if (!act(S.topic.listen.script || [])) toast('This browser has no reading voice.', true); }; }
+async function listen(S) {
+  const l = S.topic.listen;
+  if (!l?.questions?.length) { $('#step').innerHTML = `<h2>Listening activity</h2><p>This lesson has no listening activity yet.</p>${next(S, 'speak', 'Go to the speaking activity')}`; return; }
+  if (S.work.heard) return showListening(S);
+  $('#step').innerHTML = `<h2>Listening activity</h2><p>Read the questions first. Then listen twice: once for the story, once for the details.</p>${player(S)}
+    <p class="small">Your first answers count for your grade.</p>
+    <form id="h" novalidate>${l.questions.map((q, i) => q.type === 'choice'
+      ? `<fieldset class="q"><b aria-hidden="true">${i + 1}</b><div><legend>${esc(q.text)}</legend>${q.options.map(o => `<label class="opt"><input type="radio" name="h${i}" value="${esc(o)}"> ${esc(o)}</label>`).join('')}</div></fieldset>`
+      : `<div class="q"><b>${i + 1}</b><div><p class="small">Listen and write the missing word.</p><p class="gap">${esc(q.text).replace('___', `<input type="text" name="h${i}" aria-label="Missing word, question ${i + 1}" autocomplete="off" autocapitalize="off" spellcheck="false">`)}</p></div></div>`).join('')}
+      <p class="go"><button class="btn">Hand in and see my result</button></p><p id="warn" class="warn" hidden></p></form>`;
+  playable(S);
+  const form = $('#h'); let warned = false;
+  form.addEventListener('submit', e => {
+    e.preventDefault(); const f = new FormData(form), a = {}; l.questions.forEach((q, i) => { a[i] = String(f.get('h' + i) ?? '').trim(); });
+    const empty = Object.values(a).filter(x => !x).length;
+    if (empty && !warned) { warned = true; const w = $('#warn'); w.hidden = false; w.textContent = `${empty === 1 ? 'One answer is' : empty + ' answers are'} empty. Finish ${empty === 1 ? 'it' : 'them'}, or press the button again to hand in as it is.`; return; }
+    busy($('button.btn:not(#act)', form), 'Marking…', async () => {
+      hush(); if (!S.preview) await learner.save(S.email, S.topicId, { heard: a });
+      S.work.heard = a; const r = await markHeard(S, a); S.work.listening = { percent: r.percent };
+      if (!S.preview) await learner.save(S.email, S.topicId, { listening: { percent: r.percent } });
+      S.live(); await showListening(S); scrollTo(0, 0);
+    });
+  });
+}
+export function listeningReport(topic, answers, r) {
+  const icon = { right: '✓', close: '~', wrong: '✗', empty: '–' }, name = { right: 'Correct', close: 'Partly correct', wrong: 'Not correct', empty: 'No answer' };
+  return topic.listen.questions.map((q, i) => { const m = r.items[i]; if (!m) return ''; return `<div class="q r-${m.state}"><b aria-label="${name[m.state]}">${icon[m.state]}</b><div><p>${q.type === 'gap' ? esc(q.text).replace('___', `<mark class="${m.state}">${esc(answers?.[i]) || '…'}</mark>`) : esc(q.text)}</p>${q.type === 'choice' ? `<p class="mine">${esc(answers?.[i]) || '…'}</p>` : ''}${m.state !== 'right' ? `<p class="ans">Answer: <strong>${esc(m.answer)}</strong></p>` : ''}<p class="why">${esc(m.why)}</p></div></div>`; }).join('');
+}
+export const script = lines => `<div class="script">${(lines || []).map(l => { const m = l.match(/^([^:]{1,20}): (.+)$/); return m ? `<p><b>${esc(m[1])}</b> ${esc(m[2])}</p>` : `<p>${esc(l)}</p>`; }).join('')}</div>`;
+async function showListening(S) {
+  const r = await markHeard(S, S.work.heard); S.live();
+  if (!S.work.listening && !S.preview) { S.work.listening = { percent: r.percent }; learner.save(S.email, S.topicId, { listening: { percent: r.percent } }).catch(() => {}); }
+  $('#step').innerHTML = `<div class="score"><strong>${r.percent}%</strong><div><h2>Your listening activity</h2><p>${r.percent >= 80 ? 'You understood it very well.' : 'Listen again and read the text at the same time. It trains your ear.'}</p></div></div>
+    ${player(S)}<details><summary>Read what they say</summary>${script(S.listenKey.script)}</details>
+    ${listeningReport(S.topic, S.work.heard, r)}${next(S, 'speak', 'Go to the speaking activity')}`;
+  playable(S);
 }
 
 // ---------- speak ----------
@@ -174,7 +222,7 @@ function report(S, p, r, saved, blob) {
 function after(S) { const s = S.work.speaking || {}, el = $('#after'); if (el) el.innerHTML = s.reading && s.answer ? next(S, 'result', 'See my result') : ''; }
 
 // ---------- result ----------
-export function advice(topic, work, writing) {
+export function advice(topic, work, writing, heard) {
   const out = [], s = work.speaking || {};
   if (writing) {
     const lost = writing.items.filter(m => m.type !== 'free' && m.state !== 'right');
@@ -183,19 +231,20 @@ export function advice(topic, work, writing) {
     free?.checks?.filter(c => !c.ok).forEach(c => out.push(c.text)); free?.errors?.forEach(e => out.push(e.tip));
     if (writing.percent < 70) out.push(`Watch the video again. Then read this rule aloud: ${topic.tip}`);
   }
+  if (heard && heard.percent < 80) out.push('Play the listening again and follow the text. Then listen once more without it.');
   if (s.reading?.transcript) { const m = markReading(topic.passage, s.reading.transcript, s.reading.seconds); if (m.missed.length) out.push(`Practise saying: ${m.missed.slice(0, 6).join(', ')}.`); if (!m.pace.ok && m.pace.tip) out.push(m.pace.tip); }
   if (s.answer?.transcript) { const m = markSpoken(topic.speaking.spec, s.answer.transcript, s.answer.seconds); m.checks.slice(0, 2).filter(c => !c.ok).forEach(c => out.push(c.text)); m.errors.forEach(e => out.push(e.tip)); }
-  return [...new Set(out)].slice(0, 7);
+  return [...new Set(out)].slice(0, 8);
 }
 async function result(S) {
   const w = S.work, t = total(w);
-  if (w.first == null || !w.speaking?.reading || !w.speaking?.answer) {
-    const todo = [w.first == null && ['write', 'Do the written activity'], !(w.speaking?.reading && w.speaking?.answer) && ['speak', 'Do both speaking tasks']].filter(Boolean);
+  if (w.first == null || !w.heard || !w.speaking?.reading || !w.speaking?.answer) {
+    const todo = [w.first == null && ['write', 'Do the written activity'], !w.heard && ['listen', 'Do the listening activity'], !(w.speaking?.reading && w.speaking?.answer) && ['speak', 'Do both speaking tasks']].filter(Boolean);
     $('#step').innerHTML = `<h2>Your result</h2><p>You will see your grade here when everything is done.</p><ul class="todo">${todo.map(([h, x]) => `<li><a href="${S.base}/${h}">${x}</a></li>`).join('')}</ul>`; return;
   }
-  const r = await mark(S, w.first), g = grade(t.percent), tips = advice(S.topic, w, r), n = w.teacher;
+  const [r, h] = await Promise.all([mark(S, w.first), markHeard(S, w.heard)]); S.live(); const g = grade(t.percent), tips = advice(S.topic, w, r, h), n = w.teacher;
   $('#step').innerHTML = `${g ? `<div class="final">${chip(g)}<div><h2>${g.text}</h2><p>${t.percent}% for this lesson</p></div></div>` : '<h2>Your result</h2><p>Your grade appears when Wilhelm has marked your recording.</p>'}
-    <dl class="bars"><dt>Writing</dt><dd><i style="width:${t.writing ?? 0}%"></i><span>${t.writing ?? '–'}%</span></dd><dt>Speaking</dt><dd><i style="width:${t.speaking ?? 0}%"></i><span>${t.speaking == null ? 'waiting' : t.speaking + '%'}</span></dd></dl>
+    <dl class="bars"><dt>Writing</dt><dd><i style="width:${t.writing ?? 0}%"></i><span>${t.writing ?? '–'}%</span></dd><dt>Listening</dt><dd><i style="width:${t.listening ?? 0}%"></i><span>${t.listening ?? '–'}%</span></dd><dt>Speaking</dt><dd><i style="width:${t.speaking ?? 0}%"></i><span>${t.speaking == null ? 'waiting' : t.speaking + '%'}</span></dd></dl>
     ${n?.note ? `<div class="key"><h3>From Wilhelm</h3><p>${esc(n.note)}</p></div>` : ''}
     <h3>${tips.length ? 'What to work on' : 'Nothing to correct'}</h3>${tips.length ? `<ul class="tips">${tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>You used the lesson well. Try the speaking task again with new examples.</p>'}
     ${w.practice ? `<p class="small">Best practice score: ${w.practice.percent}%.</p>` : ''}

@@ -141,6 +141,16 @@ export function markWriting(questions, keys, answers) {
   return { items, percent: Math.round(100 * got / max) };
 }
 
+/** Mark the listening answers. Choices are compared by their text, so the order can change. */
+export function markListening(questions, keys, answers) {
+  const items = questions.map((q, i) => {
+    const a = answers?.[i], k = keys?.[i] ?? {};
+    const r = q.type === 'choice' ? (!a ? { score: 0, state: 'empty' } : a === k.answer ? { score: 1, state: 'right' } : { score: 0, state: 'wrong' }) : markGap(a, k.accept[0].any);
+    return { ...r, type: q.type, why: k.why, answer: k.answer ?? k.accept[0].any[0] };
+  });
+  return { items, percent: items.length ? Math.round(100 * items.reduce((s, x) => s + x.score, 0) / items.length) : 0 };
+}
+
 const NUM = { 0: 'zero', 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten', 12: 'twelve', 20: 'twenty', 30: 'thirty', 40: 'forty' };
 const spoken = s => variants(s)[0].replace(/-/g, ' ').replace(/'/g, '').split(' ').filter(Boolean).map(w => NUM[w] ?? w);
 const SMALL = new Set('a an the and or but of to in on at for is are am was were be been it its he she we they i you my his her our their your that this with by as so do does did has have had not from'.split(' '));
@@ -154,7 +164,7 @@ export function markReading(passage, transcript, seconds) {
   const hit = align(T, S, near), missedIdx = new Set(owner.filter((_, k) => !hit.has(k)));
   const accuracy = T.length ? hit.size / T.length : 0;
   const missed = [...new Set([...missedIdx].map(i => shown[i].replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter(w => w && !SMALL.has(w.toLowerCase())))];
-  return { score: Math.min(100, Math.round(100 * accuracy / .94)), accuracy: Math.round(100 * accuracy), missed, missedIdx: [...missedIdx], pace: pace(S.length, seconds) };
+  return { score: Math.min(missed.length ? 97 : 100, Math.round(100 * accuracy / .94)), accuracy: Math.round(100 * accuracy), missed, missedIdx: [...missedIdx], pace: pace(S.length, seconds) };
 }
 function pace(n, seconds) {
   const wpm = seconds > 3 ? Math.round(n / seconds * 60) : 0;
@@ -181,9 +191,8 @@ export function grade(percent) {
   if (percent == null) return null;
   return percent >= 90 ? { letter: 'A', text: 'Excellent' } : percent >= 80 ? { letter: 'B', text: 'Very good' } : percent >= 70 ? { letter: 'C', text: 'Good' } : percent >= 60 ? { letter: 'D', text: 'Pass' } : { letter: 'E', text: 'Keep practising' };
 }
-/** Final result of a lesson. A mark from the teacher replaces the automatic speaking mark. */
+/** Final result of a lesson: writing, listening and speaking count the same. A mark from the teacher replaces the automatic speaking mark. */
 export function total(work) {
-  const w = work?.writing?.percent, auto = work?.speaking?.percent, s = work?.teacher?.speaking ?? auto;
-  if (w == null || s == null) return { writing: w ?? null, speaking: s ?? null, percent: null };
-  return { writing: w, speaking: s, percent: Math.round((w + s) / 2) };
+  const w = work?.writing?.percent ?? null, l = work?.listening?.percent ?? null, s = work?.teacher?.speaking ?? work?.speaking?.percent ?? null;
+  return { writing: w, listening: l, speaking: s, percent: w == null || l == null || s == null ? null : Math.round((w + l + s) / 3) };
 }

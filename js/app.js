@@ -32,7 +32,7 @@ async function route() {
       return await teacherPage(page || 'learners', id, step, header());
     }
     if (!profile || !profile.active || !course) return noClass();
-    if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'write', 'speak', 'result'].includes(step) ? step : 'watch', header: header() }); }
+    if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'write', 'listen', 'speak', 'result'].includes(step) ? step : 'watch', header: header() }); }
     await home(mine);
   } catch (e) { if (e?.stale) return; console.error(e); if (mine === run) app().innerHTML = `${header()}<main><h1>This page did not open</h1><p>${esc(explain(e))}</p><p class="go"><a class="btn" href="#/">Go back</a></p></main>`; }
 }
@@ -74,9 +74,9 @@ async function home(mine) {
   document.body.dataset.level = course.level;
   const work = Object.fromEntries((await learner.allWork(user.email)).map(w => [w.id, w])); if (mine !== run) return;
   const rows = course.lessons.map((l, i) => {
-    const w = work[l.id], t = total(w), g = grade(t.percent), started = w?.first || w?.speaking;
-    const next = !w?.first ? 'watch' : !(w.speaking?.reading && w.speaking?.answer) ? 'speak' : 'result';
-    return { l, i, t, g, w, next, started, state: g ? `${t.percent}%` : next === 'result' ? 'Waiting for Wilhelm' : started ? (w.first ? 'Speaking to do' : 'Writing to do') : 'Not started' };
+    const w = work[l.id], t = total(w), g = grade(t.percent), started = w?.first || w?.heard || w?.speaking;
+    const next = !w?.first ? 'watch' : !w.heard ? 'listen' : !(w.speaking?.reading && w.speaking?.answer) ? 'speak' : 'result';
+    return { l, i, t, g, w, next, started, state: g ? `${t.percent}%` : next === 'result' ? 'Waiting for Wilhelm' : started ? (!w.first ? 'Writing to do' : !w.heard ? 'Listening to do' : 'Speaking to do') : 'Not started' };
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
   app().innerHTML = `${header()}<main><div class="hello"><div><h1>Assignments</h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}</div>

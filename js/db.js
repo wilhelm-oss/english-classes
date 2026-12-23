@@ -28,6 +28,7 @@ export const learner = {
   course: id => read(F.doc(fs, 'courses', id)),
   topic: id => read(F.doc(fs, 'topics', id)),
   key: id => read(F.doc(fs, 'keys', id)),
+  listenKey: id => read(F.doc(fs, 'listenKeys', id)),
   allWork: e => all(F.collection(fs, 'students', e, 'work')),
   work: (e, t) => read(workDoc(e, t)),
   save: (e, t, data) => F.setDoc(workDoc(e, t), { ...plain(data), updatedAt: F.serverTimestamp() }, { merge: true }),
@@ -42,6 +43,7 @@ export const teacher = {
   courses: async () => (await all(F.collection(fs, 'courses'))).sort((a, b) => a.order - b.order),
   topics: () => all(F.collection(fs, 'topics')),
   keys: async () => Object.fromEntries((await all(F.collection(fs, 'keys'))).map(k => [k.id, k])),
+  listenKeys: async () => Object.fromEntries((await all(F.collection(fs, 'listenKeys'))).map(k => [k.id, k])),
   everyWork: async () => (await F.getDocs(F.collectionGroup(fs, 'work'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
   addStudent: (e, data) => F.setDoc(student(e), { email: e, active: true, addedAt: F.serverTimestamp(), ...data }, { merge: true }),
   updateStudent: (e, data) => F.updateDoc(student(e), data),
@@ -52,9 +54,24 @@ export const teacher = {
   note: (e, t, data) => F.setDoc(workDoc(e, t), { teacher: { ...data, at: F.serverTimestamp() } }, { merge: true }),
   resetWork: async (e, t) => { for (const n of ['reading', 'answer']) await F.deleteDoc(F.doc(fs, 'students', e, 'audio', `${t}_${n}`)); await F.deleteDoc(workDoc(e, t)); },
   setVideo: (id, video) => F.updateDoc(F.doc(fs, 'topics', id), { video }),
+  /** Save one lesson with its answers. Its title is kept the same in every group that uses it. */
+  saveTopic: async (id, topic, key, listenKey, courses) => {
+    const b = F.writeBatch(fs);
+    b.set(F.doc(fs, 'topics', id), topic); b.set(F.doc(fs, 'keys', id), key); b.set(F.doc(fs, 'listenKeys', id), listenKey);
+    for (const c of courses.filter(c => c.lessons.some(l => l.id === id && l.title !== topic.title))) b.update(F.doc(fs, 'courses', c.id), { lessons: c.lessons.map(l => (l.id === id ? { id, title: topic.title } : l)) });
+    await b.commit();
+  },
+  /** Set the lessons of one group, and keep each lesson's list of groups in step. */
+  saveCourse: async (course, lessons) => {
+    const b = F.writeBatch(fs), now = lessons.map(l => l.id), before = course.lessons.map(l => l.id);
+    b.update(F.doc(fs, 'courses', course.id), { lessons });
+    for (const id of now.filter(x => !before.includes(x))) b.update(F.doc(fs, 'topics', id), { courses: F.arrayUnion(course.id) });
+    for (const id of before.filter(x => !now.includes(x))) b.update(F.doc(fs, 'topics', id), { courses: F.arrayRemove(course.id) });
+    await b.commit();
+  },
   importLessons: async file => {
     const b = F.writeBatch(fs);
-    for (const part of ['courses', 'topics', 'keys']) for (const [id, v] of Object.entries(file[part])) b.set(F.doc(fs, part, id), v);
+    for (const part of ['courses', 'topics', 'keys', 'listenKeys']) for (const [id, v] of Object.entries(file[part])) b.set(F.doc(fs, part, id), v);
     await b.commit();
   },
 };
