@@ -7,6 +7,8 @@ export function toast(text, bad) { const t = $('#toast'); t.textContent = text; 
 export const day = t => { const d = t?.toDate ? t.toDate() : t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
 export const brand = `<a class="brand" href="#/"><img src="assets/logo.svg" alt="" width="34" height="34"><span>Wilhelm <small>Online English Classes</small></span></a>`;
 export const chip = g => g ? `<span class="grade g-${g.letter}">${g.letter}</span>` : '';
+/** The way back to the first page. It stays at the top while the learner scrolls. */
+export const homeLink = es => `<p class="crumb home"><a class="btn ghost sm" href="#/"><span aria-hidden="true">←</span> ${es ? 'Volver a la página de inicio <small>(ver todas las tareas)</small>' : 'Back to home page <small>(see all assignments)</small>'}</a></p>`;
 /** Stops a page that is still loading from drawing over the page that replaced it. */
 let shown = 0;
 export const newPage = () => { shown++; };
@@ -31,6 +33,7 @@ export function explain(e) {
     'auth/user-mismatch': 'Choose the same Google account that you use as the teacher here.',
     'google/permission': 'Google did not get every permission. Press the button again and tick all the boxes.',
     'google/off': 'This Google service is not switched on for the site yet.', 'google/limit': 'Google is busy or the daily email limit is reached. Nothing was deleted. Try again later.', 'google/mail': 'The email could not be sent, so nothing was deleted. Check the learner’s email address and try again.',
+    'google/mail-only': 'The email could not be sent. Check the address and try again.',
     'auth/invalid-credential': 'That email and password do not match. Check them, or create your password first.',
     'auth/wrong-password': 'That email and password do not match.', 'auth/user-not-found': 'No password has been created for this email yet.',
     'auth/email-already-in-use': 'This email already has a password. Sign in, or choose “Forgot password”.',

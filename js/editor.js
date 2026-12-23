@@ -1,6 +1,7 @@
 // The teacher's lesson editor: every part of a lesson, in plain form fields.
 import { teacher } from './db.js';
 import { esc, $, $$, toast, busy } from './ui.js';
+import { wordsOf } from './words.js';
 
 const TYPES = { gap: 'Complete the sentence', rewrite: 'Change the sentence', free: 'Write a text' }, LTYPES = { choice: 'Choose an answer', gap: 'Missing word' };
 const blank = { gap: { type: 'gap', text: '', answers: '', why: '' }, rewrite: { type: 'rewrite', ask: 'Correct the sentence.', from: '', answers: '', why: '' }, free: { type: 'free', ask: '', spec: null }, choice: { type: 'choice', text: '', options: ['', '', ''], answer: '', why: '' } };
@@ -31,13 +32,14 @@ export async function editPage(frame, courses, id) {
   let Q = t.questions.map((q, i) => ({ ...q, answers: answers(k[i]?.accept), why: k[i]?.why || '' }));
   let H = (t.listen?.questions || []).map((q, i) => ({ ...q, answers: answers(lk.items[i]?.accept), answer: lk.items[i]?.answer || '', why: lk.items[i]?.why || '' }));
   if (isNew) { Q = [blank.gap, blank.gap, blank.rewrite, blank.free].map(x => ({ ...x })); H = [blank.choice, blank.choice, blank.gap].map(x => ({ ...x, options: x.options && [...x.options] })); }
-  const said = (lk.script || []).join('\n');
+  const said = (lk.script || []).join('\n'), W = isNew ? null : await wordsOf(id, t), wlist = (W?.items || []).map(x => `${x.word} = ${x.meaning} = ${x.gap}`).join('\n');
   frame(`<p class="crumb"><a href="#/lessons">Lessons</a></p><h1>${isNew ? 'Write a new lesson' : esc(t.title)}</h1>
     <form id="ed" novalidate>
       <h2>The lesson</h2><div class="cols">${f('Title', 'title', t.title)}<label>Level<select class="level">${['B1', 'B2', 'C'].map(x => `<option ${x === t.level ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
       ${isNew ? `<fieldset class="edit"><legend>Groups that get this lesson</legend>${courses.map(c => `<label class="opt"><input type="checkbox" value="${c.id}"> ${esc(c.name)}</label>`).join('')}</fieldset>` : ''}
       <div class="cols">${f('Mission title', 'mt', t.mission?.title)}${f('Mission in one or two sentences', 'mx', t.mission?.text)}</div>${area('Rule to remember', 'tip', t.tip)}
       <div class="cols">${f('YouTube link', 'yt', t.video.id && `https://www.youtube.com/watch?v=${t.video.id}`, 'type="url"')}${f('Video title', 'vt', t.video.title)}${f('Length, such as 5:30', 'vl', t.video.length)}</div>
+      <h2>New words</h2><p class="small">This part is optional. Put a star before and after each new word in the text, such as *journey*. Then write one line for each word: the word = the meaning = a sentence with ___ in place of the word.</p>${f('Title of the text', 'wt', W?.title)}${area('Text that is read to the learner', 'wx', W?.text, 7)}${area('Words, one on each line', 'wl', wlist, 7)}${W?.audio ? '<p class="small">This text has a recording. If you change the text, the learner’s browser reads the new one aloud instead.</p>' : ''}
       <h2>Writing</h2><div id="Q"></div><p class="go">${Object.entries(TYPES).map(([x, n]) => `<button type="button" class="btn ghost sm" data-add="${x}">Add: ${n}</button>`).join('')}</p>
       <h2>Listening</h2>${area('Script. One line for each person, such as “A: Hello!”', 'script', said, 8)}<p class="small">${t.listen?.audio ? 'This lesson has a recording. If you change the script, the learner’s browser reads the new one aloud instead.' : 'The learner’s browser reads this script aloud.'}</p>
       <div id="H"></div><p class="go">${Object.entries(LTYPES).map(([x, n]) => `<button type="button" class="btn ghost sm" data-addh="${x}">Add: ${n}</button>`).join('')}</p>
@@ -64,10 +66,17 @@ export async function editPage(frame, courses, id) {
     if (!lines.length || !H.length) return bad('The listening needs a script and at least one question.');
     for (const [i, q] of H.entries()) { if (!q.text) return bad(`Listening question ${i + 1} is empty.`); if (q.type === 'choice' && (!q.answer || q.options.length < 2 || new Set(q.options).size < q.options.length)) return bad(`Listening question ${i + 1}: write one correct answer and at least one different wrong answer.`); if (q.type === 'gap' && (q.text.split('___').length !== 2 || !parse(q.answers).length)) return bad(`Listening question ${i + 1}: write ___ once, and the missing word.`); }
     if (!v('passage') || !$('#S .ask').value.trim()) return bad('The speaking part needs a text to read and a question.');
+    const items = v('wl').split('\n').map(x => x.trim()).filter(Boolean).map(x => x.split(/\s+=\s+/)).map(([word, meaning, gap]) => ({ word: (word || '').trim(), meaning: meaning || '', gap: gap || '' })), wtext = v('wx').replace(/\s+/g, ' ');
+    if (wtext || items.length) {
+      if (!wtext || items.length < 2) return bad('New words: write the text and at least two words, or leave both empty.');
+      for (const x of items) { if (!x.word || !x.meaning || x.gap.split('___').length !== 2) return bad(`New words: check the line “${x.word || '…'}”. Write the word = the meaning = a sentence with ___ once.`); }
+    }
+    const sameWords = W && v('wt') === W.title && wtext === W.text.replace(/\s+/g, ' ') && v('wl') === wlist;
+    const words = sameWords ? t.words : items.length ? { title: v('wt') || 'New words', text: wtext, items, ...(W?.audio && wtext === W.text.replace(/\s+/g, ' ') && { audio: W.audio }) } : null;
     const same = lines.join('\n') === said && t.listen?.audio, nid = isNew ? `t_${Date.now().toString(36)}` : id;
     const pick = isNew ? $$('#ed input[type=checkbox]:checked').map(x => x.value) : [];
     const topic = { title: v('title'), level: v('level'), video: { id: vid[1], title: v('vt') || v('title'), channel: vid[1] === t.video.id ? t.video.channel : 'YouTube', length: v('vl') || '' }, tip: v('tip'), passage: v('passage'), courses: t.courses || [],
-      ...(v('mt') && { mission: { title: v('mt'), text: v('mx') } }), questions: Q.map(q => (q.type === 'gap' ? { type: 'gap', text: q.text } : q.type === 'rewrite' ? { type: 'rewrite', ask: q.ask, from: q.from } : { type: 'free', ask: q.ask, spec: q.spec })),
+      ...(v('mt') && { mission: { title: v('mt'), text: v('mx') } }), ...(words && { words }), questions: Q.map(q => (q.type === 'gap' ? { type: 'gap', text: q.text } : q.type === 'rewrite' ? { type: 'rewrite', ask: q.ask, from: q.from } : { type: 'free', ask: q.ask, spec: q.spec })),
       speaking: { ask: $('#S .ask').value.trim(), spec: readTarget($('#S'), t.speaking.spec, true) }, listen: { ...(same ? { audio: t.listen.audio } : { script: lines }), questions: H.map(q => (q.type === 'gap' ? { type: 'gap', text: q.text } : { type: 'choice', text: q.text, options: q.options })) } };
     const key = { items: Q.map(q => ({ accept: q.type === 'free' ? [] : q.type === 'rewrite' ? [{ any: q.answers.split('/').map(x => x.trim()).filter(Boolean) }] : parse(q.answers), why: q.why || '' })) }, lkey = { script: lines, items: H.map(q => (q.type === 'gap' ? { accept: parse(q.answers), why: q.why } : { answer: q.answer, why: q.why })) };
     busy($('#ed .go:last-of-type .btn') || $('#ed button.btn:not(.ghost)'), 'Saving…', async () => {

@@ -48,8 +48,8 @@ export const project = firebaseConfig.projectId;
 
 export const learner = {
   invite: code => read(F.doc(fs, 'invites', code)),
-  /** Join a group with a link. The database checks that the link is real and open. */
-  join: (e, name, inv) => F.setDoc(student(e), { email: e, name, course: inv.course, active: true, via: inv.id, addedAt: F.serverTimestamp() }),
+  /** Ask to join a group with a link. The database checks the link, and the learner sees no lesson until the teacher approves. */
+  join: (e, name, inv) => F.setDoc(student(e), { email: e, name, course: inv.course, active: false, pending: true, via: inv.id, addedAt: F.serverTimestamp() }),
   profile: e => read(student(e)),
   /** Save the choices, and add a dated copy that nobody but the teacher can remove. */
   consent: async (e, c) => {

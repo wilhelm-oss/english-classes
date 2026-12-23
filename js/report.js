@@ -70,3 +70,10 @@ export function emailText(R, P) {
   const g = grade(R.avg);
   return [`Dear ${R.name.split(' ')[0] || 'learner'},`, '', `This is your ${P ? 'progress ' : ''}report for ${R.group}.`, ...(P?.note ? ['', P.note, ''] : []), `${R.n} of ${R.all} lessons finished.${g ? ` Average ${R.avg}%, grade ${g.letter}.` : ''}`, ...Object.keys(SKILLS).map(k => `${SKILLS[k]}: ${p100(R.skill[k])}`), '', ...(R.grow.length ? ['Areas to strengthen:', ...R.grow.map(x => '- ' + x), ''] : []), 'Lessons:', ...R.rows.filter(r => r.did).map(r => `- ${r.title}: ${p100(r.t.percent)}`), '', P ? `Your lessons are here: ${P.site}` : 'Please keep this email. Your data is now being deleted from the site, so you will not find your report there any more.', '', 'Wilhelm'].join('\n');
 }
+
+/** A short letter by email: approved, not approved, or removed from the class. */
+export function letter(name, paras, link) {
+  const hi = `Dear ${name.split(' ')[0] || 'learner'},`;
+  return { text: [hi, '', ...paras.flatMap(p => [p, '']), ...(link ? [`Open the site: ${link}`, ''] : []), 'Wilhelm', 'Wilhelm Online English Classes'].join('\n'),
+    html: `<!doctype html><html lang="en"><body style="margin:0;background:#ffffff;color:#17273a;font:16px/1.55 Arial,Helvetica,sans-serif"><div style="max-width:620px;margin:0 auto;padding:0 16px 32px"><div style="background:#17273a;color:#ffffff;padding:18px 20px;border-radius:0 0 10px 10px;font:700 20px Georgia,serif">Wilhelm <span style="font:14px Arial,sans-serif">Online English Classes</span></div><p style="margin-top:24px">${esc(hi)}</p>${paras.map(p => `<p>${esc(p)}</p>`).join('')}${link ? `<p style="margin:24px 0"><a href="${esc(link)}" style="background:#0e6f79;color:#ffffff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:700">Open the site</a></p>` : ''}<p>Wilhelm</p></div></body></html>` };
+}

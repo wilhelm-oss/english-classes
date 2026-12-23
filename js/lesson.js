@@ -2,7 +2,8 @@
 import { learner } from './db.js';
 import { spokenDone, markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
 import { Take, CloudTake, prepare, say, act, hush, canRecord, canCloud, MAX_SECONDS } from './speech.js';
-import { esc, $, $$, app, toast, chip, busy, day, thisPage } from './ui.js';
+import { esc, $, $$, app, toast, chip, busy, day, thisPage, homeLink } from './ui.js';
+import { wordsOf, wordsStep, wordsDone } from './words.js';
 
 let take, urls = [];
 export function leaveLesson() { take?.cancel(); take = null; hush(); urls.forEach(URL.revokeObjectURL); urls = []; }
@@ -11,17 +12,18 @@ export async function lessonPage({ email, topicId, number, step, header, preview
   const live = thisPage();
   const [topic, saved] = await Promise.all([learner.topic(topicId), preview ? null : learner.work(email, topicId)]);
   if (!topic) throw { code: 'permission-denied' };
-  const S = { email, topicId, topic, work: saved || {}, preview, name, consent: preview ? { mic: true, keep: false } : consent || {}, key: null, practising: false, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
+  const W = await wordsOf(topicId, topic);
+  const S = { email, topicId, topic, work: saved || {}, preview, name, consent: preview ? { mic: true, keep: false } : consent || {}, key: null, practising: false, W, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
   live(); S.live = live; document.body.dataset.level = topic.level;
-  const done = { watch: false, write: !!S.work.first, listen: !!S.work.heard, speak: spokenDone(S.work), result: total(S.work).percent != null };
-  const T = [['watch', 'Watch'], ['write', 'Write'], ['listen', 'Listen'], ['speak', 'Speak'], ['result', 'Result']];
+  const done = { watch: false, words: !preview && wordsDone(topicId), write: !!S.work.first, listen: !!S.work.heard, speak: spokenDone(S.work), result: total(S.work).percent != null };
+  const T = [['watch', 'Watch'], ...(W ? [['words', 'Words']] : []), ['write', 'Write'], ['listen', 'Listen'], ['speak', 'Speak'], ['result', 'Result']];
   app().innerHTML = `${header}<main class="lesson">
     ${preview ? '<p class="notice">Preview: this is what your learners see. Nothing you do here is saved.</p>' : ''}
-    <p class="crumb"><a href="${preview ? '#/lessons' : '#/'}">${preview ? 'Lessons' : 'Assignments'}</a></p>
+    ${preview ? '<p class="crumb home"><a class="btn ghost sm" href="#/lessons"><span aria-hidden="true">←</span> Back to all lessons</a></p>' : homeLink()}
     <h1>${number ? `<span class="num">${number}</span>` : ''}${esc(topic.title)}</h1>
     <nav class="steps" aria-label="Steps">${T.map(([id, n]) => `<a href="${S.base}/${id}" ${id === step ? 'aria-current="step"' : ''} class="${done[id] ? 'done' : ''}">${n}</a>`).join('')}</nav>
     <section id="step"></section></main>`;
-  ({ watch, write, listen, speak, result })[step](S);
+  ({ watch, words, write, listen, speak, result })[step](S);
 }
 const next = (S, to, label) => `<p class="go"><a class="btn" href="${S.base}/${to}">${label}</a></p>`;
 
@@ -33,9 +35,11 @@ function watch(S) {
     <div class="video"><button type="button" id="play"><span aria-hidden="true">▶</span>Play the video</button></div>
     <p class="small">${esc(v.title)}, ${esc(v.channel)}, ${esc(v.length)}. <a href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">Open on YouTube</a>. The video comes from YouTube, which receives information about your visit only when you press play.</p>
     <div class="key"><h3>Remember</h3><p>${esc(S.topic.tip)}</p></div>
-    ${next(S, 'write', 'Start the written activity')}`;
+    ${S.W ? next(S, 'words', 'Learn the new words') : next(S, 'write', 'Start the written activity')}`;
   $('#play').onclick = () => { $('.video').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.id)}?rel=0&autoplay=1" title="${esc(v.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`; };
 }
+
+const words = S => (S.W ? wordsStep(S, S.W, next(S, 'write', 'Start the written activity')) : write(S));
 
 // ---------- write ----------
 const draftKey = S => `draft:${S.email}:${S.topicId}`;
@@ -279,5 +283,5 @@ async function result(S) {
     ${n?.note ? `<div class="key"><h3>From Wilhelm</h3><p>${esc(n.note)}</p></div>` : ''}
     <h3>${tips.length ? 'Areas to strengthen' : 'Nothing to correct'}</h3>${tips.length ? `<ul class="tips">${tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>You used the lesson well. Try the speaking task again with new examples.</p>'}
     ${w.practice ? `<p class="small">Best practice score: ${w.practice.percent}%.</p>` : ''}
-    <p class="go"><a class="btn" href="${S.preview ? '#/lessons' : '#/'}">Back to ${S.preview ? 'lessons' : 'assignments'}</a> <a class="btn ghost" href="${S.base}/write">See my answers</a>${S.preview ? '' : ' <a class="btn ghost" href="#/report">My course report</a>'}</p>`;
+    <p class="go"><a class="btn" href="${S.preview ? '#/lessons' : '#/'}">Back to ${S.preview ? 'lessons' : 'home page'}</a> <a class="btn ghost" href="${S.base}/write">See my answers</a>${S.preview ? '' : ' <a class="btn ghost" href="#/report">My course report</a>'}</p>`;
 }
