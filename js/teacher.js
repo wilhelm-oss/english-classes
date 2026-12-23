@@ -5,6 +5,7 @@ import { spokenDone, grade } from './marking.js';
 import { SKILLS, mean, started, check as recheck, gather, emailHtml, emailText } from './report.js';
 import { googleKey, SCOPE, fillSheet, sheetUrl, sendMail, deleteSignIn } from './google.js';
 import { writingReport, listeningReport, script, speakingChecks, advice } from './lesson.js';
+import { teacherGuide, jump } from './guide.js';
 import { editPage } from './editor.js';
 import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage, explain } from './ui.js';
 
@@ -14,10 +15,11 @@ let keys, listenKeys, topics;
 const load = async () => { keys ??= await teacher.keys(); listenKeys ??= await teacher.listenKeys(); topics ??= Object.fromEntries((await teacher.topics()).map(t => [t.id, t])); };
 
 export async function teacherPage(page, id, sub, header) {
-  const tabs = [['learners', 'Learners'], ['results', 'Results'], ['lessons', 'Lessons']];
+  const tabs = [['learners', 'Learners'], ['results', 'Results'], ['lessons', 'Lessons'], ['guide', 'Guide']];
   const on = page === 'learner' || page === 'work' ? 'results' : page === 'edit' ? 'lessons' : page;
   const live = thisPage(), frame = body => { live(); app().innerHTML = `${header}<nav class="tabs" aria-label="Teacher area">${tabs.map(([k, n]) => `<a href="#/${k}" ${k === on ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav><main class="wide">${body}</main>`; };
   frame('<p class="loading">Loading…</p>');
+  if (page === 'guide') { frame(teacherGuide()); return jump(); }
   const courses = await teacher.courses();
   if (page === 'lessons') return lessonsTab(frame, courses);
   if (!courses.length) return frame(`<h1>Welcome, Wilhelm</h1><p>Load your lessons first. It takes one minute and you do it only once.</p><p class="go"><a class="btn" href="#/lessons">Load the lessons</a></p>`);

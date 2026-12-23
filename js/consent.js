@@ -8,8 +8,9 @@ export const choicesOf = p => (p?.consent?.v === VERSION ? { ...NONE, ...p.conse
 
 // The page can be read in English or Spanish, so that nobody agrees to something they did not understand.
 let lang = (() => { try { return localStorage.getItem('lang') || (/^es/i.test(navigator.language) ? 'es' : 'en'); } catch { return 'en'; } })();
-const switcher = '<p class="lang" role="group" aria-label="Language"><button type="button" class="link" data-lang="en">English</button><button type="button" class="link" data-lang="es">Español</button></p>';
-function wireLang(again) { $$('[data-lang]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.lang === lang); b.onclick = () => { lang = b.dataset.lang; try { localStorage.setItem('lang', lang); } catch { /* private window */ } again(); }; }); }
+export const language = () => lang;
+export const switcher = '<p class="lang" role="group" aria-label="Language"><button type="button" class="link" data-lang="en">English</button><button type="button" class="link" data-lang="es">Español</button></p>';
+export function wireLang(again) { $$('[data-lang]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.lang === lang); b.onclick = () => { lang = b.dataset.lang; try { localStorage.setItem('lang', lang); } catch { /* private window */ } again(); }; }); }
 
 const TEXT = {
   en: {

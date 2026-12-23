@@ -5,6 +5,7 @@ import { lessonPage, leaveLesson } from './lesson.js';
 import { choicesPage, privacyPage, choicesOf, leaving } from './consent.js';
 import { teacherPage } from './teacher.js';
 import { gather, pageHtml } from './report.js';
+import { learnerGuide } from './guide.js';
 import { nextQuote } from './quotes.js';
 import { esc, $, app, toast, explain, brand, chip, busy, newPage } from './ui.js';
 
@@ -12,7 +13,7 @@ let user, profile, course, run = 0;
 // The code of a join link stays here until the learner has signed in and joined.
 const join = { get code() { try { return localStorage.getItem('join') || ''; } catch { return this.kept || ''; } }, set code(v) { this.kept = v; try { v ? localStorage.setItem('join', v) : localStorage.removeItem('join'); } catch { /* private window */ } } };
 const isTeacher = () => user?.verified && user.email === TEACHER_EMAIL;
-const header = () => `<header class="top">${brand}<div class="who"><span>${esc(profile?.name || user.email)}</span>${profile?.consent && !isTeacher() ? '<a class="link" href="#/choices">My choices</a>' : ''}<button class="link" id="out">Sign out</button></div></header>`;
+const header = () => `<header class="top">${brand}<div class="who"><span>${esc(profile?.name || user.email)}</span>${profile?.active && !isTeacher() ? '<a class="link" href="#/guide">Guide</a>' : ''}${profile?.consent && !isTeacher() ? '<a class="link" href="#/choices">My choices</a>' : ''}<button class="link" id="out">Sign out</button></div></header>`;
 
 session.watch(async u => {
   if (session.quiet && !u) { session.quiet = false; user = null; return; } // the goodbye page stays on the screen
@@ -38,6 +39,7 @@ async function route() {
     if (isTeacher()) {
       if (join.code) { join.code = ''; toast('This is a link for learners. You are signed in as the teacher.'); }
       if (page === 'preview') return await lessonPage({ email: user.email, topicId: id, step: step || 'watch', header: header(), preview: true });
+      if (page === 'guide' && id === 'learner') return learnerGuide(header());
       return await teacherPage(page || 'learners', id, step, header());
     }
     if (join.code) {
@@ -47,6 +49,7 @@ async function route() {
     }
     if (profile?.leaving) { app().innerHTML = `${header()}<main class="narrow"><h1>Your data is not fully deleted yet</h1><p>The deletion stopped before the end. Press the button to finish it.</p><p class="go"><button class="btn" id="fin">Finish deleting my data</button></p></main>`; $('#fin').onclick = () => leaving(user.email); return; }
     if (!profile || !profile.active || !course) return noClass();
+    if (page === 'guide') return learnerGuide(header());
     const consent = choicesOf(profile);
     if (!consent.basic || page === 'choices') return await choicesPage({ email: user.email, profile, header: header(), first: !consent.basic, done: c => { profile.consent = { ...c, at: new Date() }; if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; } });
     if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'write', 'listen', 'speak', 'result'].includes(step) ? step : 'watch', header: header(), consent, name: profile.name || '' }); }
@@ -120,7 +123,7 @@ async function home(mine) {
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
   const q = nextQuote();
-  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure><div class="hello"><div><h1>Assignments</h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}</div>
+  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}<div class="hello"><div><h1>Assignments</h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}</div>
     <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>
     <ol class="lessons">${rows.map(r => `<li><a href="#/lesson/${r.l.id}/${r.next}"><span class="num">${r.i + 1}</span><span class="name">${esc(r.l.title)}${r.w?.teacher?.note ? '<em>Wilhelm left you a note</em>' : ''}</span><span class="state ${r.started && !r.g ? 'part' : ''}">${r.state}</span>${chip(r.g)}</a></li>`).join('')}</ol></main>`;
   $('#quote').onclick = e => { if (e.target.id === 'more') { $('#quote').innerHTML = quoteHtml(nextQuote()); $('#more').focus(); } };
