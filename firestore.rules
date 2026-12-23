@@ -50,6 +50,11 @@ service cloud.firestore {
         && 'heard' in get(/databases/$(database)/documents/students/$(me())/work/$(topic)).data;
     }
 
+    // the address of the teacher's own Google Sheet
+    match /settings/{id} {
+      allow read, write: if isTeacher();
+    }
+
     // ---- learners ----
     match /students/{email} {
       allow read, write: if isTeacher();
@@ -59,7 +64,7 @@ service cloud.firestore {
         && request.resource.data.lastSeen == request.time
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['consent'])
           || (request.resource.data.consent.at == request.time
-            && request.resource.data.consent.keys().hasOnly(['basic', 'mic', 'keep', 'ai', 'v', 'at'])));
+            && request.resource.data.consent.keys().hasOnly(['basic', 'mic', 'keep', 'v', 'at'])));
 
       // a dated copy of every choice: the learner adds one, and cannot change or remove it
       match /consents/{id} {
@@ -67,12 +72,12 @@ service cloud.firestore {
         allow read: if verified() && me() == email;
         allow create: if enrolled() && me() == email
           && request.resource.data.at == request.time
-          && request.resource.data.keys().hasOnly(['basic', 'mic', 'keep', 'ai', 'v', 'at']);
+          && request.resource.data.keys().hasOnly(['basic', 'mic', 'keep', 'v', 'at']);
       }
 
       match /work/{topic} {
         function allowedKeys() {
-          return ['first', 'writing', 'practice', 'heard', 'listening', 'speaking', 'ai', 'updatedAt'];
+          return ['first', 'writing', 'practice', 'heard', 'listening', 'speaking', 'updatedAt'];
         }
         allow read, write: if isTeacher();
         allow read: if verified() && me() == email;
