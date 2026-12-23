@@ -22,6 +22,20 @@ export const session = {
   signOut: () => A.signOut(auth),
 };
 
+/** Permission from the teacher's own Google account, asked only when a button needs it. Kept in memory for under an hour. */
+const G = 'https://www.googleapis.com/auth/', passes = {};
+export const SCOPE = { sheet: G + 'drive.file', mail: G + 'gmail.send', accounts: G + 'identitytoolkit' };
+export async function googleKey(...need) {
+  for (const [k, p] of Object.entries(passes)) if (p.until < Date.now()) delete passes[k];
+  const has = Object.values(passes).find(p => need.every(n => p.scopes.includes(n))); if (has) return has.token;
+  const pr = new A.GoogleAuthProvider(); need.forEach(n => pr.addScope(n)); pr.setCustomParameters({ login_hint: auth.currentUser.email });
+  const r = await A.reauthenticateWithPopup(auth.currentUser, pr), token = A.GoogleAuthProvider.credentialFromResult(r).accessToken;
+  const i = await (await fetch('https://oauth2.googleapis.com/tokeninfo', { method: 'POST', body: new URLSearchParams({ access_token: token }) })).json(), scopes = String(i.scope || '').split(' ');
+  if (!need.every(n => scopes.includes(n))) throw { code: 'google/permission' };
+  passes[need.join()] = { token, scopes, until: Date.now() + 50 * 6e4 }; return token;
+}
+export const project = firebaseConfig.projectId;
+
 export const learner = {
   profile: e => read(student(e)),
   /** Save the choices, and add a dated copy that nobody but the teacher can remove. */
@@ -55,10 +69,14 @@ export const teacher = {
   everyWork: async () => (await F.getDocs(F.collectionGroup(fs, 'work'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
   addStudent: (e, data) => F.setDoc(student(e), { email: e, active: true, addedAt: F.serverTimestamp(), ...data }, { merge: true }),
   updateStudent: (e, data) => F.updateDoc(student(e), data),
+  /** Delete everything the database holds about one learner. The learner's own record goes last, so it can be tried again. */
   removeStudent: async e => {
-    for (const part of ['work', 'audio', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
-    await F.deleteDoc(student(e));
+    await F.updateDoc(student(e), { active: false });
+    for (const part of ['audio', 'work', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
   },
+  removeRecord: e => F.deleteDoc(student(e)),
+  setting: k => read(F.doc(fs, 'settings', k)),
+  saveSetting: (k, data) => F.setDoc(F.doc(fs, 'settings', k), data, { merge: true }),
   note: (e, t, data) => F.setDoc(workDoc(e, t), { teacher: { ...data, at: F.serverTimestamp() } }, { merge: true }),
   resetWork: async (e, t) => { for (const n of ['reading', 'answer']) await F.deleteDoc(F.doc(fs, 'students', e, 'audio', `${t}_${n}`)); await F.deleteDoc(workDoc(e, t)); },
   setVideo: (id, video) => F.updateDoc(F.doc(fs, 'topics', id), { video }),

@@ -4,6 +4,7 @@ import { total, grade, spokenDone } from './marking.js';
 import { lessonPage, leaveLesson } from './lesson.js';
 import { choicesPage, privacyPage, choicesOf } from './consent.js';
 import { teacherPage } from './teacher.js';
+import { gather, pageHtml } from './report.js';
 import { esc, $, app, toast, explain, brand, chip, busy, newPage } from './ui.js';
 
 let user, profile, course, run = 0;
@@ -37,6 +38,7 @@ async function route() {
     const consent = choicesOf(profile);
     if (!consent.basic || page === 'choices') return await choicesPage({ email: user.email, profile, header: header(), first: !consent.basic, done: c => { profile.consent = { ...c, at: new Date() }; if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; } });
     if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'write', 'listen', 'speak', 'result'].includes(step) ? step : 'watch', header: header(), consent, name: profile.name || '' }); }
+    if (page === 'report') return await report(mine);
     await home(mine);
   } catch (e) { if (e?.stale) return; console.error(e); if (mine === run) app().innerHTML = `${header()}<main><h1>This page did not open</h1><p>${esc(explain(e))}</p><p class="go"><a class="btn" href="#/">Go back</a></p></main>`; }
 }
@@ -72,6 +74,7 @@ function checkInbox() {
   $('#again').onclick = e => busy(e.target, 'Sending…', async () => { await session.sendCheck(); toast('Sent. Check your inbox.'); });
 }
 function noClass() {
+  try { Object.keys(localStorage).filter(k => k.startsWith('draft:')).forEach(k => localStorage.removeItem(k)); } catch { /* private window */ }
   app().innerHTML = `${header()}<main class="narrow"><h1>${profile && !profile.active ? 'Your access is paused' : 'You are not in a class yet'}</h1><p>You are signed in as <strong>${esc(user.email)}</strong>. ${profile && !profile.active ? 'Contact Wilhelm to open your class again.' : 'Ask Wilhelm to add this email to your class. If you gave him a different email, sign out and use that one.'}</p><p class="go"><button class="btn" onclick="location.reload()">Try again</button> <a class="btn ghost" href="#/privacy">Privacy notice</a></p></main>`;
 }
 async function home(mine) {
@@ -80,10 +83,21 @@ async function home(mine) {
   const rows = course.lessons.map((l, i) => {
     const w = work[l.id], t = total(w), g = grade(t.percent), started = w?.first || w?.heard || w?.speaking;
     const next = !w?.first ? 'watch' : !w.heard ? 'listen' : !spokenDone(w) ? 'speak' : 'result';
-    return { l, i, t, g, w, next, started, state: g ? `${t.percent}%` : next === 'result' ? 'Waiting for Wilhelm' : started ? (!w.first ? 'Writing to do' : !w.heard ? 'Listening to do' : 'Speaking to do') : 'Not started' };
+    return { l, i, t, g, w, next, started, state: g ? `${t.percent}%` : started ? (!w.first ? 'Writing to do' : !w.heard ? 'Listening to do' : 'Speaking to do') : 'Not started' };
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
-  app().innerHTML = `${header()}<main><div class="hello"><div><h1>Assignments</h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}</div>
+  app().innerHTML = `${header()}<main><div class="hello"><div><h1>Assignments</h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}</div>
     <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>
     <ol class="lessons">${rows.map(r => `<li><a href="#/lesson/${r.l.id}/${r.next}"><span class="num">${r.i + 1}</span><span class="name">${esc(r.l.title)}${r.w?.teacher?.note ? '<em>Wilhelm left you a note</em>' : ''}</span><span class="state ${r.started && !r.g ? 'part' : ''}">${r.state}</span>${chip(r.g)}</a></li>`).join('')}</ol></main>`;
+}
+
+/** The learner's own report on the whole course. It can be read at any time. */
+async function report(mine) {
+  const works = await learner.allWork(user.email), topics = {}, keys = {}, listenKeys = {};
+  await Promise.all(works.map(async w => {
+    if (!course.lessons.some(l => l.id === w.id)) return;
+    [topics[w.id], keys[w.id], listenKeys[w.id]] = await Promise.all([learner.topic(w.id), w.first && learner.key(w.id), w.heard && learner.listenKey(w.id)]);
+  }));
+  if (mine !== run) return;
+  app().innerHTML = `${header()}<main class="lesson"><p class="crumb"><a href="#/">Assignments</a></p>${pageHtml(gather({ student: profile, course, works, topics, keys, listenKeys }))}<p class="go noprint"><button class="btn ghost" onclick="print()">Print or save as PDF</button></p></main>`;
 }

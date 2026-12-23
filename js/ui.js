@@ -28,6 +28,9 @@ export function twoStep(btn, question, fn) {
 export function explain(e) {
   const c = e?.code || '';
   const M = {
+    'auth/user-mismatch': 'Choose the same Google account that you use as the teacher here.',
+    'google/permission': 'Google did not get every permission. Press the button again and tick all the boxes.',
+    'google/off': 'This Google service is not switched on for the site yet.', 'google/limit': 'Google is busy or the daily email limit is reached. Nothing was deleted. Try again later.', 'google/mail': 'The email could not be sent, so nothing was deleted. Check the learner’s email address and try again.',
     'auth/invalid-credential': 'That email and password do not match. Check them, or create your password first.',
     'auth/wrong-password': 'That email and password do not match.', 'auth/user-not-found': 'No password has been created for this email yet.',
     'auth/email-already-in-use': 'This email already has a password. Sign in, or choose “Forgot password”.',

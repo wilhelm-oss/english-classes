@@ -1,10 +1,12 @@
 // Teacher area: learners, results, lessons.
 import { teacher, learner } from './db.js';
 import { choicesOf, consentLine } from './consent.js';
-import { spokenDone, markWriting, markListening, total, grade } from './marking.js';
-import { writingReport, listeningReport, script, speakingChecks, aiReport, advice } from './lesson.js';
+import { spokenDone, grade } from './marking.js';
+import { SKILLS, mean, started, check as recheck, gather, emailHtml, emailText } from './report.js';
+import { googleKey, SCOPE, fillSheet, sheetUrl, sendMail, deleteSignIn } from './google.js';
+import { writingReport, listeningReport, script, speakingChecks, advice } from './lesson.js';
 import { editPage } from './editor.js';
-import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage } from './ui.js';
+import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage, explain } from './ui.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const site = () => location.origin + location.pathname;
@@ -27,15 +29,61 @@ export async function teacherPage(page, id, sub, header) {
 }
 const options = (courses, v) => courses.map(c => `<option value="${c.id}" ${c.id === v ? 'selected' : ''}>${esc(c.name)} (${c.lessons.length} lessons)</option>`).join('');
 
+function progress(s, courses, works) {
+  const c = courses.find(x => x.id === s.course), W = works.filter(w => w.email === s.email), n = c ? c.lessons.filter(l => { const w = W.find(x => x.id === l.id); return w && check(w).t.percent != null; }).length : 0;
+  return { n, all: !!c && c.lessons.length > 0 && n === c.lessons.length, text: c ? `${n} of ${c.lessons.length}` : '–', any: W.some(started), of: c?.lessons.length };
+}
+
+/** The end of a course: send the report, then delete everything about the learner. Nothing is deleted until the email has gone. */
+async function complete(s, courses, works, done) {
+  const P = progress(s, courses, works.map(w => ({ ...w, email: s.email }))), who = s.name || s.email, course = courses.find(c => c.id === s.course) || { name: 'English', lessons: [] }, mail = P.any && !s.reportSent, linked = !!(await teacher.setting('sheet'))?.fileId;
+  const box = document.createElement('dialog'); box.className = 'ask';
+  box.innerHTML = `<form method="dialog"><h2>Complete the course for ${esc(who)}?</h2>
+    <p>${s.reportSent ? 'The report was already sent. This finishes the deletion.' : P.any ? `${esc(who)} finished ${P.text} lessons.${P.all ? '' : ' The course is not complete, but you can close it now.'}` : `${esc(who)} has not done any lesson, so no email is sent.`}</p>
+    ${mail ? `<fieldset><legend>Report to ${esc(s.email)}</legend><label class="opt"><input type="radio" name="kind" value="detailed" checked> Detailed: marks, areas to strengthen, and corrections for every lesson</label><label class="opt"><input type="radio" name="kind" value="simple"> Simple: marks and the main areas to strengthen</label></fieldset><p><button type="button" class="link" id="see">Read the report before it goes</button></p><iframe hidden title="Report" sandbox></iframe>` : ''}
+    <p>Then the site deletes the answers, marks, recordings, email and sign-in of ${esc(who)}. <strong>This cannot be undone.</strong></p>
+    <p class="err" role="alert"></p><p class="go"><button type="button" class="btn danger" id="yes">${mail ? 'Send the report and delete the data' : 'Delete the data'}</button> <button class="btn ghost" id="no">Cancel</button></p></form>`;
+  document.body.append(box); box.showModal(); box.addEventListener('close', () => box.remove());
+  addEventListener('hashchange', () => box.close(), { once: true });
+  const report = list => gather({ student: s, course, works: list, topics, keys, listenKeys, last: true }), kind = () => box.querySelector('[name=kind]:checked')?.value === 'detailed', frame = $('iframe', box);
+  const show = () => { frame.srcdoc = emailHtml(report(works), kind()); };
+  $('#see', box)?.addEventListener('click', () => { frame.hidden = !frame.hidden; show(); }); $$('[name=kind]', box).forEach(r => (r.onchange = show));
+  let working = false; box.addEventListener('cancel', e => working && e.preventDefault());
+  $('#yes', box).onclick = async e => {
+    const b = e.target, say = t => { b.textContent = t; }, old = b.textContent; $('.err', box).textContent = ''; working = b.disabled = $('#no', box).disabled = true; let gone = false;
+    try {
+      say('Waiting for Google…'); const key = await googleKey(...(mail ? [SCOPE.mail] : []), SCOPE.accounts, ...(linked ? [SCOPE.sheet] : []));
+      if (mail && !s.reportSent) { say('Sending the report…'); const R = report(await learner.allWork(s.email)); await sendMail(key, s.email, `Your English course report: ${course.name}`, emailText(R), emailHtml(R, kind())); s.reportSent = true; await teacher.updateStudent(s.email, { reportSent: true, active: false }); }
+      say('Deleting the data…'); await teacher.removeStudent(s.email); await deleteSignIn(key, s.email); await teacher.removeRecord(s.email); gone = true;
+      if (linked) { say('Updating the Google Sheet…'); await fillSheet(key, await tables(courses)); }
+      working = false; box.close(); toast(`${who}: ${mail ? 'report sent and ' : ''}all data deleted.`); await done();
+    } catch (x) {
+      if (x?.stale) return; console.error(x); working = false;
+      if (gone) { box.close(); toast('The learner’s data is deleted, but the Google Sheet was not updated. Press “Link to Google Sheet” in Results.', true); return done(); }
+      b.disabled = $('#no', box).disabled = false; b.textContent = s.reportSent ? 'Finish deleting' : old;
+      $('.err', box).textContent = (s.reportSent && mail ? 'The report was sent, but the deletion did not finish. Press the button again. ' : '') + explain(x);
+    }
+  };
+}
+
+/** The tables for the Google Sheet: one overview, and one tab for each group. */
+async function tables(courses) {
+  await load(); const [students, works] = await Promise.all([teacher.students(), teacher.everyWork()]), W = {}; works.forEach(w => ((W[w.email] ??= {})[w.id] = check(w)));
+  const stamp = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }), all = [];
+  const groups = courses.map(c => { const rows = students.filter(s => s.course === c.id).sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email)).map(s => summary(s, c.lessons, W[s.email])); rows.forEach(r => all.push([c, r]));
+    return { title: c.name, rows: [['Name', 'Email', 'Average %', ...c.lessons.flatMap((l, i) => [`${i + 1}. ${l.title}: writing`, `${i + 1}. Listening`, `${i + 1}. Speaking`, `${i + 1}. Total`])], ...rows.map(r => [r.s.name, r.s.email, r.avg, ...r.cells.flatMap(x => [x?.t.writing, x?.t.listening, x?.t.speaking, x?.t.percent])])] }; });
+  return [{ title: 'Overview', rows: [['Name', 'Email', 'Group', 'Lessons finished', 'Lessons in course', 'Average %', 'Writing %', 'Listening %', 'Speaking %', 'Last visit', 'Needs support', `Updated ${stamp}`], ...all.map(([c, r]) => [r.s.name, r.s.email, c.name, r.n, c.lessons.length, r.avg, r.skill.writing, r.skill.listening, r.skill.speaking, day(r.s.lastSeen) || 'Not yet', r.why.join('. ')])] }, ...groups];
+}
+
 async function learnersTab(frame, courses) {
-  const list = (await teacher.students()).sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+  const [everyone, works] = await Promise.all([teacher.students(), teacher.everyWork(), load()]), list = everyone.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
   frame(`<h1>Learners</h1>
     <form id="add" class="card"><h2>Add learners</h2><p>Write one learner on each line: the email, or the name and the email.</p>
       <label>Learners<textarea id="who" rows="3" placeholder="Ana Pérez ana@example.com" required></textarea></label>
       <label>Group<select id="grp" required><option value="">Choose a group</option>${options(courses)}</select></label>
       <button class="btn">Add to the group</button><p class="err" role="alert"></p></form>
     <div class="bar"><h2>${list.length} ${list.length === 1 ? 'learner' : 'learners'}</h2>${list.length ? `<label class="inline">Show<select id="only"><option value="">All groups</option>${options(courses)}</select></label>` : ''}</div>
-    ${list.length ? `<div class="scroll"><table class="people"><thead><tr><th>Learner</th><th>Group</th><th>Last visit</th><th>Actions</th></tr></thead><tbody>${list.map(s => `<tr data-e="${esc(s.email)}" data-c="${esc(s.course)}" class="${s.active ? '' : 'off'}"><td><strong>${esc(s.name || s.email)}</strong>${s.name ? `<br><span class="small">${esc(s.email)}</span>` : ''}${s.active ? '' : '<br><span class="small">Paused</span>'}</td><td><select aria-label="Group for ${esc(s.name || s.email)}">${options(courses, s.course)}</select></td><td>${day(s.lastSeen) || 'Not yet'}</td><td><div class="acts"><button class="btn ghost sm" data-a="invite">Copy invitation</button><button class="btn ghost sm" data-a="pause">${s.active ? 'Pause' : 'Open again'}</button><button class="btn ghost sm" data-a="del">Remove</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p>No learners yet. Add the first one above.</p>'}`);
+    ${list.length ? `<div class="scroll"><table class="people"><thead><tr><th>Learner</th><th>Group</th><th>Finished</th><th>Last visit</th><th>Actions</th></tr></thead><tbody>${list.map(s => `<tr data-e="${esc(s.email)}" data-c="${esc(s.course)}" class="${s.active ? '' : 'off'}"><td><strong>${esc(s.name || s.email)}</strong>${s.name ? `<br><span class="small">${esc(s.email)}</span>` : ''}${s.active ? '' : '<br><span class="small">Paused</span>'}</td><td><select aria-label="Group for ${esc(s.name || s.email)}">${options(courses, s.course)}</select></td><td>${progress(s, courses, works).text}</td><td>${day(s.lastSeen) || 'Not yet'}</td><td><div class="acts"><button class="btn ghost sm" data-a="invite">Copy invitation</button><button class="btn ghost sm" data-a="pause">${s.active ? 'Pause' : 'Open again'}</button><button class="btn ${progress(s, courses, works).all ? '' : 'ghost'} sm" data-a="end">${progress(s, courses, works).all ? 'Mark as completed' : 'Force complete'}</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p>No learners yet. Add the first one above.</p>'}`);
   const again = () => learnersTab(frame, courses);
   $('#add').addEventListener('submit', e => {
     e.preventDefault(); const err = t => ($('#add .err').textContent = t); err('');
@@ -49,22 +97,16 @@ async function learnersTab(frame, courses) {
     const s = list.find(x => x.email === r.dataset.e);
     $('select', r).onchange = async e => { try { await teacher.updateStudent(s.email, { course: e.target.value }); s.course = r.dataset.c = e.target.value; toast(`${s.name || s.email} is now in ${courses.find(c => c.id === s.course).name}.`); } catch { toast('The group did not change. Try again.', true); e.target.value = s.course; } };
     $('[data-a=pause]', r).onclick = e => busy(e.target, 'Saving…', async () => { await teacher.updateStudent(s.email, { active: !s.active }); await again(); });
-    twoStep($('[data-a=del]', r), 'Remove with all work?', async () => { await teacher.removeStudent(s.email); toast('Removed.'); await again(); });
+    $('[data-a=end]', r).onclick = () => complete(s, courses, works.filter(w => w.email === s.email), again);
     $('[data-a=invite]', r).onclick = async () => {
-      const text = `Hello${s.name ? ' ' + s.name.split(' ')[0] : ''},\n\nYour English assignments are ready. After each lesson you can watch a short video, write, listen and record your voice. You see your result straight away.\n\n1. Open ${site()}\n2. Press “Continue with Google”, or “First time? Create your password”.\n3. Use this email: ${s.email}\n\nYou choose whether to use your voice or type your answers. For the microphone, please use Chrome, Edge or Safari.\n\nWilhelm`;
+      const text = `Hello${s.name ? ' ' + s.name.split(' ')[0] : ''},\n\nYour English assignments are ready. After each lesson you can watch a short video, write, listen and speak. You see your result straight away.\n\n1. Open ${site()}\n2. Press “Continue with Google”, or “First time? Create your password”.\n3. Use this email: ${s.email}\n\nThe site asks for your permission first. You choose whether to use your voice or type your answers.\n\nWilhelm`;
       try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into WhatsApp or an email.'); } catch { toast('The browser did not allow copying.', true); }
     };
   });
 }
 
-/** Marks are worked out again from the learner's own first answers, not taken from the learner's browser. */
-function check(w) {
-  const t = topics[w.id], k = keys[w.id]; if (!t || !k) return { w, t: total(w) };
-  const r = w.first ? markWriting(t.questions, k.items, w.first) : null, h = w.heard && listenKeys[w.id] ? markListening(t.listen?.questions || [], listenKeys[w.id].items, w.heard) : null;
-  return { w, r, h, t: total({ ...w, writing: r && { percent: r.percent }, listening: h && { percent: h.percent } }) };
-}
-const SKILLS = { writing: 'Writing', listening: 'Listening', speaking: 'Speaking' }, MEDIA = { writing: w => w.first, listening: w => w.heard, speaking: spokenDone };
-const mean = a => { a = a.filter(x => x != null); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
+const check = w => recheck(w, topics[w.id], keys[w.id], listenKeys[w.id]);
+const MEDIA = { writing: w => w.first, listening: w => w.heard, speaking: spokenDone };
 const daysSince = t => { const d = t?.toDate ? t.toDate() : t ? new Date(t) : null; return d ? Math.floor((Date.now() - d) / 864e5) : null; };
 /** What is still to do in one lesson, in words. */
 const missing = w => Object.keys(SKILLS).filter(k => !(w && MEDIA[k](w))).map(k => SKILLS[k].toLowerCase());
@@ -81,23 +123,21 @@ function summary(s, lessons, W = {}) {
 }
 async function resultsTab(frame, courses, id) {
   await load();
-  const [students, works] = await Promise.all([teacher.students(), teacher.everyWork()]);
+  const [students, works, link0] = await Promise.all([teacher.students(), teacher.everyWork(), teacher.setting('sheet')]), sheet = link0?.fileId;
   const c = courses.find(x => x.id === id) || courses.find(x => students.some(s => s.course === x.id)) || courses[0];
   const mine = students.filter(s => s.course === c.id).sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
   const W = {}; works.forEach(w => ((W[w.email] ??= {})[w.id] = check(w)));
-  const rows = mine.map(x => summary(x, c.lessons, W[x.email])), help = rows.filter(x => x.why.length), wait = rows.flatMap(r => r.cells.map((x, i) => x && spokenDone(x.w) && x.t.speaking == null ? { s: r.s, l: c.lessons[i] } : null).filter(Boolean));
+  const rows = mine.map(x => summary(x, c.lessons, W[x.email])), help = rows.filter(x => x.why.length);
   const link = x => `<a href="#/learner/${encodeURIComponent(x.email)}">${esc(x.name || x.email)}</a>`;
-  frame(`<div class="bar"><h1>Results</h1><label class="inline">Group<select id="g">${options(courses, c.id)}</select></label><button class="btn ghost" id="csv" ${rows.length ? '' : 'disabled'}>Download for Excel</button></div>
-    ${wait.length ? `<div class="key"><h3>Recordings to mark</h3><ul>${wait.map(x => `<li><a href="#/work/${encodeURIComponent(x.s.email)}/${x.l.id}">${esc(x.s.name || x.s.email)}, ${esc(x.l.title)}</a></li>`).join('')}</ul></div>` : ''}
+  frame(`<div class="bar"><h1>Results</h1><label class="inline">Group<select id="g">${options(courses, c.id)}</select></label><button class="btn" id="sheet">Link to Google Sheet</button></div><p class="small" id="where">${sheet ? `Press the button to update it. <a href="${sheetUrl(sheet)}" target="_blank" rel="noopener">Open the Google Sheet</a>` : 'Press the button to make a private Sheet in your Google Drive with the results of every group. Press it again at any time to update it.'}</p>
     ${help.length ? `<div class="help"><h3>Needs support</h3><ul>${help.map(x => `<li>${link(x.s)}: ${esc(x.why.slice(0, 3).join('. '))}.</li>`).join('')}</ul></div>` : ''}
     ${rows.length ? `<p>Press a name to see everything about a learner. Press a result to read the answers, hear the recordings and leave a note.</p><div class="scroll"><table class="grid"><thead><tr><th>Learner</th><th>Average</th><th>Still to do</th>${c.lessons.map((l, i) => `<th title="${esc(l.title)}"><abbr title="${esc(l.title)}">${i + 1}</abbr></th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr><th scope="row">${link(r.s)}<span class="small">${r.n} of ${c.lessons.length} finished</span></th><td>${r.avg == null ? '–' : `${chip(grade(r.avg))} ${r.avg}%`}</td><td>${c.lessons.length - r.n || '✓'}</td>${r.cells.map((x, i) => `<td>${x && (x.w.first || x.w.heard || x.w.speaking) ? `<a href="#/work/${encodeURIComponent(r.s.email)}/${c.lessons[i].id}" aria-label="${esc(r.s.name || r.s.email)}, ${esc(c.lessons[i].title)}">${x.t.percent == null ? '<span class="grade part">…</span>' : chip(grade(x.t.percent))}<small>${x.t.percent == null ? 'open' : x.t.percent + '%'}</small></a>` : '<span class="none">–</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <details><summary>Lesson numbers</summary><ol>${c.lessons.map(l => `<li>${esc(l.title)}</li>`).join('')}</ol></details>` : `<p>No learners in ${esc(c.name)} yet. <a href="#/learners">Add learners</a></p>`}`);
   $('#g').onchange = e => (location.hash = `#/results/${e.target.value}`);
-  $('#csv').onclick = () => {
-    const safe = v => { v = String(v ?? ''); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
-    const out = [['Name', 'Email', 'Average %', ...c.lessons.flatMap((l, i) => [`${i + 1}. ${l.title}: writing`, `${i + 1}. listening`, `${i + 1}. speaking`, `${i + 1}. total`])], ...rows.map(r => [r.s.name, r.s.email, r.avg, ...r.cells.flatMap(x => [x?.t.writing, x?.t.listening, x?.t.speaking, x?.t.percent])])].map(l => l.map(safe).join(',')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + out], { type: 'text/csv' })); a.download = `${c.name} results.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  };
+  $('#sheet').onclick = e => busy(e.target, 'Updating…', async () => {
+    const key = await googleKey(SCOPE.sheet), id = await fillSheet(key, await tables(courses)), at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    if ($('#where')) $('#where').innerHTML = `Updated at ${at}. <a href="${sheetUrl(id)}" target="_blank" rel="noopener">Open the Google Sheet</a>`; toast('Your Google Sheet is up to date.');
+  });
 }
 
 async function learnerPage(frame, courses, email) {
@@ -108,12 +148,14 @@ async function learnerPage(frame, courses, email) {
   const weak = [...new Set(r.cells.flatMap(x => x?.r?.items.filter(m => m.type !== 'free' && (m.state === 'wrong')).map(m => m.why) || []))].slice(0, 8);
   const words = [...new Set(r.cells.flatMap(x => x?.w.speaking?.reading?.missed || []))].slice(0, 14);
   frame(`<p class="crumb"><a href="#/results/${c.id}">Results</a></p><h1>${esc(s.name || s.email)}</h1><p>${esc(c.name)}. ${r.n} of ${c.lessons.length} lessons finished. Last visit: ${day(s.lastSeen) || 'not yet'}.</p>
+    <p><button class="btn ${r.n === c.lessons.length ? '' : 'ghost'}" id="end">${r.n === c.lessons.length ? 'Mark as completed' : 'Force complete'}</button></p>
     <p class="notice">${choicesOf(s).basic ? `This learner’s choices (${day(s.consent.at)}): ${consentLine(choicesOf(s))}` : 'This learner has not answered the consent questions yet.'}</p>
     ${r.why.length ? `<div class="help"><h3>Needs support</h3><ul>${r.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <dl class="bars"><dt>Average</dt><dd><i style="width:${r.avg ?? 0}%"></i><span>${r.avg == null ? '–' : r.avg + '%'}</span></dd>${Object.keys(SKILLS).map(k => `<dt>${SKILLS[k]}</dt><dd><i style="width:${r.skill[k] ?? 0}%"></i><span>${r.skill[k] == null ? '–' : r.skill[k] + '%'}</span></dd>`).join('')}</dl>
-    <h2>Still to do (${pend.length})</h2>${pend.length ? `<ul class="pend">${pend.map(l => { const x = r.cells[c.lessons.indexOf(l)], m = missing(x?.w); return `<li><strong>${esc(l.title)}</strong> <span class="small">${!x ? 'not started' : m.length ? m.join(', ') : 'recording waiting for your mark'}</span></li>`; }).join('')}</ul>` : '<p>Everything is finished.</p>'}
+    <h2>Still to do (${pend.length})</h2>${pend.length ? `<ul class="pend">${pend.map(l => { const x = r.cells[c.lessons.indexOf(l)], m = missing(x?.w); return `<li><strong>${esc(l.title)}</strong> <span class="small">${!x ? 'not started' : m.join(', ')}</span></li>`; }).join('')}</ul>` : '<p>Everything is finished.</p>'}
     <h2>Work handed in</h2>${r.cells.some(Boolean) ? `<div class="scroll"><table><thead><tr><th>Lesson</th><th>Writing</th><th>Listening</th><th>Speaking</th><th>Total</th></tr></thead><tbody>${c.lessons.map((l, i) => { const x = r.cells[i]; return x ? `<tr><td><a href="#/work/${encodeURIComponent(email)}/${l.id}">${esc(l.title)}</a></td>${Object.keys(SKILLS).map(k => `<td>${x.t[k] == null ? '–' : x.t[k] + '%'}</td>`).join('')}<td>${x.t.percent == null ? '–' : `${chip(grade(x.t.percent))} ${x.t.percent}%`}</td></tr>` : ''; }).join('')}</tbody></table></div>` : '<p>Nothing yet.</p>'}
     ${weak.length ? `<h2>Grammar to review together</h2><ul class="tips">${weak.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${words.length ? `<h2>Words to practise aloud</h2><p>${words.map(esc).join(', ')}</p>` : ''}`);
+  $('#end').onclick = () => complete(s, courses, works, () => { location.hash = '#/learners'; });
 }
 
 async function workPage(frame, courses, email, topicId) {
@@ -121,7 +163,7 @@ async function workPage(frame, courses, email, topicId) {
   const [s, w] = await Promise.all([learner.profile(email), learner.work(email, topicId)]), topic = topics[topicId];
   if (!s || !w || !topic) return frame('<h1>Nothing here yet</h1><p><a href="#/results">Back to results</a></p>');
   const { r, h, t } = check(w), g = grade(t.percent), sp = w.speaking || {}, tips = advice(topic, w, r, h);
-  const part = (p, title) => sp[p] ? `<div class="part"><h3>${title}${sp[p].score != null ? `: ${sp[p].score}%` : ''}</h3>${sp[p].audio ? `<button class="btn ghost" data-play="${p}">Play the recording</button>` : `<p class="small">${sp[p].typed ? 'Typed answer. The learner did not use a voice.' : 'No recording: the learner chose not to keep one, or used an Android phone.'}</p>`}${sp[p].transcript ? speakingChecks(topic, p, sp[p]) : ''}</div>` : `<p>${title}: not done yet.</p>`;
+  const part = (p, title) => sp[p] ? `<div class="part"><h3>${title}${sp[p].score != null ? `: ${sp[p].score}%` : ''}</h3>${sp[p].audio ? `<button class="btn ghost" data-play="${p}">Play the recording</button>` : `<p class="small">${sp[p].typed ? 'Typed answer. The learner did not use a voice.' : 'No recording: the learner chose not to keep one.'}</p>`}${sp[p].transcript ? speakingChecks(topic, p, sp[p]) : ''}</div>` : `<p>${title}: not done yet.</p>`;
   frame(`<p class="crumb"><a href="#/results/${s.course}">Results</a> / <a href="#/learner/${encodeURIComponent(email)}">${esc(s.name || s.email)}</a></p><h1>${esc(s.name || s.email)}</h1><p>${esc(topic.title)}, ${topic.level}. Last change ${day(w.updatedAt)}.</p>
     <div class="final">${g ? chip(g) : ''}<div><h2>${t.percent == null ? 'Not finished' : t.percent + '%'}</h2><p>Writing ${t.writing ?? '–'}%, listening ${t.listening ?? '–'}%, speaking ${t.speaking ?? '–'}%${w.practice ? `, best practice score ${w.practice.percent}%` : ''}</p></div></div>
     <form id="note" class="card"><h2>Your note</h2><label>Message to the learner<textarea id="msg" rows="3">${esc(w.teacher?.note)}</textarea></label>
@@ -130,7 +172,7 @@ async function workPage(frame, courses, email, topicId) {
     ${tips.length ? `<h2>What the system recommended</h2><ul class="tips">${tips.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     <h2>Written activity</h2>${r ? writingReport(topic, w.first, r) : '<p>Not done yet.</p>'}
     <h2>Listening activity</h2>${h ? `${listeningReport(topic, w.heard, h)}<details><summary>Read the script</summary>${script(listenKeys[topicId].script)}</details>` : '<p>Not done yet.</p>'}
-    <h2>Speaking activity</h2>${sp.typed ? part('answer', 'Open answer') : part('reading', 'Reading aloud') + part('answer', 'Open answer')}${w.ai ? `<h2>AI advice</h2>${w.ai.writing ? `<h3>On the text</h3>${aiReport(w.ai.writing)}` : ''}${w.ai.speaking ? `<h3>On the open answer</h3>${aiReport(w.ai.speaking)}` : ''}` : ''}`);
+    <h2>Speaking activity</h2>${sp.typed ? part('answer', 'Open answer') : part('reading', 'Reading aloud') + part('answer', 'Open answer')}`);
   $('#note').onsubmit = e => { e.preventDefault(); const v = $('#mk').value, n = v === '' ? null : Math.max(0, Math.min(100, Math.round(+v))); busy($('#note .btn'), 'Saving…', async () => { await teacher.note(email, topicId, { note: $('#msg').value.trim(), speaking: n }); toast('Saved. The learner sees it in the result.'); await workPage(frame, courses, email, topicId); }); };
   twoStep($('#reset'), 'Delete this work?', async () => { await teacher.resetWork(email, topicId); toast('Cleared. The learner can do it again.'); location.hash = `#/results/${s.course}`; });
   $$('[data-play]').forEach(b => (b.onclick = () => busy(b, 'Loading…', async () => { const a = await learner.audio(email, `${topicId}_${b.dataset.play}`); if (!a) return toast('This recording is not available.', true); const el = document.createElement('audio'); el.controls = true; el.src = URL.createObjectURL(a); b.replaceWith(el); el.play().catch(() => {}); })));
