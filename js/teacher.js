@@ -7,7 +7,7 @@ import { googleKey, SCOPE, fillSheet, sheetUrl, sendMail, deleteSignIn } from '.
 import { writingReport, listeningReport, script, speakingChecks, advice } from './lesson.js';
 import { teacherGuide, jump } from './guide.js';
 import { editPage } from './editor.js';
-import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage, explain } from './ui.js';
+import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage, explain, LINK_HOURS, linkEnd } from './ui.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const site = () => location.origin + location.pathname;
@@ -68,19 +68,30 @@ function mailProgress(people, courses, works) {
 
 const newCode = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789'; return [...crypto.getRandomValues(new Uint8Array(14))].map(x => A[x % A.length]).join(''); };
 const joinUrl = code => `${site()}#/join/${code}`;
-/** One join link for each group. A missing link is made here. */
+/** One join link for each group. A missing link is made here, and a link that is over is replaced by a new one. A group that was closed stays closed. */
+const freshLink = async (c, on = true) => { const i = { id: newCode(), course: c.id, name: c.name, on, expires: new Date(Date.now() + LINK_HOURS * 36e5) }, { id, ...data } = i; await teacher.saveInvite(id, data); return i; };
+const timeLeft = i => { const m = Math.max(0, Math.floor((linkEnd(i) - Date.now()) / 6e4)), h = Math.floor(m / 60); return h ? `${h} ${h === 1 ? 'hour' : 'hours'}` : `${Math.max(1, m)} ${m <= 1 ? 'minute' : 'minutes'}`; };
+const endText = i => new Date(linkEnd(i)).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+let renew;
 async function joinLinks(courses) {
   const have = await teacher.invites();
-  return Promise.all(courses.map(async c => { let i = have.find(x => x.course === c.id); if (!i) { i = { id: newCode(), course: c.id, name: c.name, on: true }; await teacher.saveInvite(i.id, { course: c.id, name: c.name, on: true }); } return { ...i, name: c.name }; }));
+  return Promise.all(courses.map(async c => {
+    const mine = have.filter(x => x.course === c.id).sort((a, b) => linkEnd(b) - linkEnd(a)); let i = mine.find(x => linkEnd(x) > Date.now());
+    if (!i) i = await freshLink(c, mine[0]?.on ?? true);
+    await Promise.all(mine.filter(x => linkEnd(x) <= Date.now()).map(x => teacher.dropInvite(x.id)));
+    return { ...i, name: c.name };
+  }));
 }
 function wireLinks(links, again) {
-  const copy = async (t, done) => { try { await navigator.clipboard.writeText(t); toast(done); } catch { toast('The browser did not allow copying.', true); } };
+  // The page can stay open for days: change the links when their time is over, but never while a window is open.
+  clearTimeout(renew); const here = $('.links'), look = () => { if (!here.isConnected) return; if (links.some(i => linkEnd(i) <= Date.now()) && !$('dialog[open]') && !$('#who')?.value) return again(); renew = setTimeout(look, 6e4); }; renew = setTimeout(look, 6e4);
+  const copy = async (t, done, i) => { if (linkEnd(i) <= Date.now()) { await again(); return toast('That link was over, so here is a new one. Press the button again.', true); } try { await navigator.clipboard.writeText(t); toast(done); } catch { toast('The browser did not allow copying.', true); } };
   $$('[data-code]').forEach(li => {
     const i = links.find(x => x.id === li.dataset.code);
-    $('[data-a=link]', li).onclick = () => copy(joinUrl(i.id), `The link for ${i.name} is copied.`);
-    $('[data-a=msg]', li).onclick = () => copy(`Hello everyone,\n\nHere is the link to join our online English assignments for ${i.name}:\n${joinUrl(i.id)}\n\n1. Open the link and sign in with your own email.\n2. Write your name and press “Send my request”. I approve it, and you get an email.\n3. Open the site again and choose what it may do. You can read that page in Spanish. You decide whether to use your voice or type your answers.\n\nYou see your marks straight away after each activity.\n\nWilhelm`, 'The message is copied. Paste it into your chat group.');
+    $('[data-a=link]', li).onclick = () => copy(joinUrl(i.id), `The link for ${i.name} is copied. It works for ${timeLeft(i)} more.`, i);
+    $('[data-a=msg]', li).onclick = () => copy(`Hello everyone,\n\nHere is the link to join our online English assignments for ${i.name}:\n${joinUrl(i.id)}\n\nPlease use it soon: the link stops working in ${timeLeft(i)}.\n\n1. Open the link and sign in with your own email.\n2. Write your name and press “Send my request”. I approve it, and you get an email.\n3. Open the site again and choose what it may do. You can read that page in Spanish. You decide whether to use your voice or type your answers.\n\nYou see your marks straight away after each activity.\n\nWilhelm`, 'The message is copied. Paste it into your chat group.', i);
     $('[data-a=on]', li).onclick = e => busy(e.target, 'Saving…', async () => { await teacher.saveInvite(i.id, { on: !i.on }); await again(); });
-    twoStep($('[data-a=new]', li), 'Stop the old link?', async () => { await teacher.saveInvite(newCode(), { course: i.course, name: i.name, on: true }); await teacher.dropInvite(i.id); toast('There is a new link. The old one does not work any more.'); await again(); });
+    twoStep($('[data-a=new]', li), 'Stop the old link?', async () => { await freshLink({ id: i.course, name: i.name }); await teacher.dropInvite(i.id); toast('There is a new link for the next 24 hours. The old one does not work any more.'); await again(); });
   });
 }
 
@@ -192,8 +203,8 @@ async function learnersTab(frame, courses) {
   frame(`<h1>Learners</h1>
     ${asks.length ? `<section class="card asks" id="asks"><div class="bar"><h2>${asks.length} ${asks.length === 1 ? 'request' : 'requests'} to join</h2>${asks.length > 1 ? '<button class="btn ghost sm" id="yesall">Approve all</button>' : ''}</div><p>Check each name and email. Nobody can see a lesson before you approve.</p><ul>${asks.map(s => `<li data-ask="${esc(s.email)}"><div><strong>${esc(s.name)}</strong><br>${esc(s.email)}<br><span class="small">${esc(courses.find(c => c.id === s.course)?.name || 'Unknown group')}, asked on ${day(s.addedAt)}</span></div><div class="acts"><button class="btn sm" data-a="yes">Approve</button><button class="btn ghost sm" data-a="no">Decline</button></div></li>`).join('')}</ul></section>` : ''}
     ${ready.length ? `<div class="key" id="ready"><h3>Finished every lesson</h3><p>Send the last report. Then all their data is deleted.</p><div class="acts">${ready.map(s => `<button class="btn sm" data-ready="${esc(s.email)}">Complete ${esc(s.name || s.email)}</button>`).join('')}</div></div>` : ''}
-    <section class="card links"><h2>Join links</h2><p>Copy the link of a group and post it in your chat. Learners open it, sign in with their own email and ask to join that group. You approve or decline each request at the top of this page.</p>
-      <ul>${links.map(i => `<li data-code="${i.id}" class="${i.on ? '' : 'off'}"><strong>${esc(i.name)}</strong><code>${esc(joinUrl(i.id))}</code>${i.on ? '' : '<span class="small">Closed: nobody can ask to join with it.</span>'}<div class="acts"><button class="btn sm" data-a="link">Copy link</button><button class="btn ghost sm" data-a="msg">Copy message</button><button class="btn ghost sm" data-a="on">${i.on ? 'Close' : 'Open again'}</button><button class="btn ghost sm" data-a="new">New link</button></div></li>`).join('')}</ul></section>
+    <section class="card links"><h2>Join links</h2><p>Copy the link of a group and post it in your chat. Learners open it, sign in with their own email and ask to join that group. You approve or decline each request at the top of this page.</p><p><b>Each link works for 24 hours.</b> Then it stops, and a new one is ready here when you open this page. Learners who are already in the class are not affected.</p>
+      <ul>${links.map(i => `<li data-code="${i.id}" class="${i.on ? '' : 'off'}"><strong>${esc(i.name)}</strong><code>${esc(joinUrl(i.id))}</code>${i.on ? '' : '<span class="small">Closed: nobody can ask to join with it.</span>'}${i.on ? `<span class="small">Works until ${endText(i)} (${timeLeft(i)} left)</span>` : ''}<div class="acts"><button class="btn sm" data-a="link">Copy link</button><button class="btn ghost sm" data-a="msg">Copy message</button><button class="btn ghost sm" data-a="on">${i.on ? 'Close' : 'Open again'}</button><button class="btn ghost sm" data-a="new">New link</button></div></li>`).join('')}</ul></section>
     <form id="add" class="card"><h2>Add learners yourself</h2><p>Write one learner on each line: the email, or the name and the email.</p>
       <label>Learners<textarea id="who" rows="3" placeholder="Ana Pérez ana@example.com" required></textarea></label>
       <label>Group<select id="grp" required><option value="">Choose a group</option>${options(courses)}</select></label>
@@ -304,7 +315,7 @@ async function workPage(frame, courses, email, topicId) {
 async function lessonsTab(frame, courses, open) {
   keys = listenKeys = topics = null; const list = courses.length ? Object.fromEntries((await teacher.topics()).map(t => [t.id, t])) : {};
   frame(`<div class="bar"><h1>Lessons</h1>${courses.length ? '<a class="btn" href="#/edit/new">Write a new lesson</a>' : ''}</div>${courses.length ? '<p>Open a group to preview a lesson, edit it, change the order, or add another lesson.</p>' : '<p>Choose the file <strong>lessons-import.json</strong> to load all your lessons.</p>'}
-    ${courses.map(c => { const rest = Object.values(list).filter(t => !c.lessons.some(l => l.id === t.id)).sort((a, b) => (a.level + a.title).localeCompare(b.level + b.title)); return `<details class="course" data-c="${c.id}" ${open === c.id ? 'open' : ''}><summary>${esc(c.name)} <span class="small">${c.lessons.length} lessons</span></summary><ol class="mini">${c.lessons.map((l, i) => { const t = list[l.id]; return `<li data-id="${l.id}"><span>${esc(l.title)}<br><span class="small">${esc(t?.mission?.title || t?.video?.title)}</span></span><span class="acts"><a class="btn ghost sm" href="#/preview/${l.id}/watch">Preview</a><a class="btn ghost sm" href="#/edit/${l.id}">Edit</a><button class="btn ghost sm" data-m="-1" aria-label="Move ${esc(l.title)} up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost sm" data-m="1" aria-label="Move ${esc(l.title)} down" ${i < c.lessons.length - 1 ? '' : 'disabled'}>↓</button><button class="btn ghost sm" data-out>Take out</button></span></li>`; }).join('')}</ol>
+    ${courses.map(c => { const rest = Object.values(list).filter(t => !c.lessons.some(l => l.id === t.id)).sort((a, b) => (a.level + a.title).localeCompare(b.level + b.title)); return `<details class="course" data-c="${c.id}" ${open === c.id ? 'open' : ''}><summary>${esc(c.name)} <span class="small">${c.lessons.length} lessons</span></summary><ol class="mini">${c.lessons.map((l, i) => { const t = list[l.id]; return `<li data-id="${l.id}"><span>${esc(l.title)}<br><span class="small">${esc(t?.mission?.title || t?.video?.title)}</span></span><span class="acts"><a class="btn ghost sm" href="#/preview/${l.id}/watch">Preview</a><a class="btn ghost sm" href="#/notes/${l.id}">Notes</a><a class="btn ghost sm" href="#/edit/${l.id}">Edit</a><button class="btn ghost sm" data-m="-1" aria-label="Move ${esc(l.title)} up" ${i ? '' : 'disabled'}>↑</button><button class="btn ghost sm" data-m="1" aria-label="Move ${esc(l.title)} down" ${i < c.lessons.length - 1 ? '' : 'disabled'}>↓</button><button class="btn ghost sm" data-out>Take out</button></span></li>`; }).join('')}</ol>
       <form class="inline addl"><label>Add a lesson<select>${rest.map(t => `<option value="${t.id}">${esc(t.level)}: ${esc(t.title)}</option>`).join('')}</select></label><button class="btn sm" ${rest.length ? '' : 'disabled'}>Add</button></form></details>`; }).join('')}
     <details class="card"><summary>${courses.length ? 'Load a lessons file' : 'Load the lessons'}</summary>${courses.length ? '<p>This replaces all lessons and groups with the ones in the file. Your own edits to those lessons are lost. Learners and results stay.</p>' : ''}<label>Lessons file<input type="file" id="file" accept="application/json,.json"></label></details>`);
   if (!courses.length) $('details.card').open = true;

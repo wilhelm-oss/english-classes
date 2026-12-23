@@ -2,6 +2,10 @@ export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;'
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const app = () => $('#app');
+/** A join link lives for 24 hours. A link without an end time is from before this rule, and is over. The database checks it too. */
+export const LINK_HOURS = 24;
+export const linkEnd = i => (i?.expires?.toMillis ? i.expires.toMillis() : Date.parse(i?.expires)) || 0;
+export const linkLive = i => !!i?.on && linkEnd(i) > Date.now();
 let timer;
 export function toast(text, bad) { const t = $('#toast'); t.textContent = text; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(timer); timer = setTimeout(() => (t.className = ''), 4500); }
 export const day = t => { const d = t?.toDate ? t.toDate() : t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };

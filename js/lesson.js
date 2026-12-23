@@ -3,6 +3,7 @@ import { learner } from './db.js';
 import { spokenDone, markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
 import { Take, CloudTake, prepare, say, act, hush, canRecord, canCloud, MAX_SECONDS } from './speech.js';
 import { esc, $, $$, app, toast, chip, busy, day, thisPage, homeLink } from './ui.js';
+import { noteLine } from './notes.js';
 import { wordsOf, wordsStep, wordsDone } from './words.js';
 
 let take, urls = [];
@@ -12,7 +13,7 @@ export async function lessonPage({ email, topicId, number, step, header, preview
   const live = thisPage();
   const [topic, saved] = await Promise.all([learner.topic(topicId), preview ? null : learner.work(email, topicId)]);
   if (!topic) throw { code: 'permission-denied' };
-  const W = await wordsOf(topicId, topic);
+  const [W, note] = await Promise.all([wordsOf(topicId, topic), noteLine(topicId)]);
   const S = { email, topicId, topic, work: saved || {}, preview, name, consent: preview ? { mic: true, keep: false } : consent || {}, key: null, practising: false, W, base: `#/${preview ? 'preview' : 'lesson'}/${topicId}` };
   live(); S.live = live; document.body.dataset.level = topic.level;
   const done = { watch: false, words: !preview && wordsDone(topicId), write: !!S.work.first, listen: !!S.work.heard, speak: spokenDone(S.work), result: total(S.work).percent != null };
@@ -20,7 +21,7 @@ export async function lessonPage({ email, topicId, number, step, header, preview
   app().innerHTML = `${header}<main class="lesson">
     ${preview ? '<p class="notice">Preview: this is what your learners see. Nothing you do here is saved.</p>' : ''}
     ${preview ? '<p class="crumb home"><a class="btn ghost sm" href="#/lessons"><span aria-hidden="true">←</span> Back to all lessons</a></p>' : homeLink()}
-    <h1>${number ? `<span class="num">${number}</span>` : ''}${esc(topic.title)}</h1>
+    <h1>${number ? `<span class="num">${number}</span>` : ''}${esc(topic.title)}</h1>${note}
     <nav class="steps" aria-label="Steps">${T.map(([id, n]) => `<a href="${S.base}/${id}" ${id === step ? 'aria-current="step"' : ''} class="${done[id] ? 'done' : ''}">${n}</a>`).join('')}</nav>
     <section id="step"></section></main>`;
   ({ watch, words, write, listen, speak, result })[step](S);

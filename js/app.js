@@ -6,8 +6,9 @@ import { choicesPage, privacyPage, choicesOf, leaving } from './consent.js';
 import { teacherPage } from './teacher.js';
 import { gather, pageHtml } from './report.js';
 import { learnerGuide } from './guide.js';
+import { notesPage } from './notes.js';
 import { nextQuote } from './quotes.js';
-import { esc, $, app, toast, explain, brand, chip, busy, newPage, homeLink } from './ui.js';
+import { esc, $, app, toast, explain, brand, chip, busy, newPage, homeLink, linkLive } from './ui.js';
 
 let user, profile, course, run = 0;
 // The code of a join link stays here until the learner has signed in and joined.
@@ -39,6 +40,7 @@ async function route() {
     if (isTeacher()) {
       if (join.code) { join.code = ''; toast('This is a link for learners. You are signed in as the teacher.'); }
       if (page === 'preview') return await lessonPage({ email: user.email, topicId: id, step: step || 'watch', header: header(), preview: true });
+      if (page === 'notes' && id) return await notesPage({ id, header: header(), teacher: true });
       if (page === 'guide' && id === 'learner') return learnerGuide(header());
       return await teacherPage(page || 'learners', id, step, header());
     }
@@ -54,6 +56,7 @@ async function route() {
     const consent = choicesOf(profile);
     if (!consent.basic || page === 'choices') return await choicesPage({ email: user.email, profile, header: header(), first: !consent.basic, done: c => { profile.consent = { ...c, at: new Date() }; if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; } });
     if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'words', 'write', 'listen', 'speak', 'result'].includes(step) ? step : 'watch', header: header(), consent, name: profile.name || '' }); }
+    if (page === 'notes') return await notesPage({ id, course, header: header() });
     if (page === 'report') return await report(mine);
     await home(mine);
   } catch (e) { if (e?.stale) return; console.error(e); if (mine === run) app().innerHTML = `${header()}<main><h1>This page did not open</h1><p>${esc(explain(e))}</p><p class="go"><a class="btn" href="#/">Go back</a></p></main>`; }
@@ -83,16 +86,16 @@ function signIn(mode = 'in', group = '') {
     b.disabled = false;
   });
 }
-const deadLink = '<h1>This link does not work any more</h1><p>Ask Wilhelm for the new link of your group.</p>';
+const deadLink = '<h1>This link does not work any more</h1><p>Each link to join works for 24 hours only. Ask Wilhelm for a new link. If you are already in a class, you do not need a link: just sign in.</p>';
 /** Somebody opened a join link and is not signed in yet. */
 async function joinDoor(mine) {
   let inv; try { inv = await learner.invite(join.code); } catch (e) { console.error(e); if (mine === run) { signIn('up'); toast(explain(e), true); } return; } if (mine !== run) return;
-  if (inv?.on) return signIn('up', inv.name);
+  if (linkLive(inv)) return signIn('up', inv.name);
   join.code = ''; app().innerHTML = `<header class="top">${brand}</header><main class="narrow">${deadLink}<p class="go"><a class="btn" href="#/" onclick="location.reload()">Sign in</a></p></main>`;
 }
 async function joinPage(mine) {
   const inv = await learner.invite(join.code); if (mine !== run) return;
-  if (!inv?.on) { join.code = ''; app().innerHTML = `${header()}<main class="narrow">${deadLink}</main>`; return; }
+  if (!linkLive(inv)) { join.code = ''; app().innerHTML = `${header()}<main class="narrow">${deadLink}</main>`; return; }
   app().innerHTML = `${header()}<main class="narrow"><h1>Join ${esc(inv.name)}</h1><p>Write your name and send your request. Wilhelm approves each new learner. You are signed in as <strong>${esc(user.email)}</strong>.</p>
     <form id="j" novalidate><label>Your name<input id="n" autocomplete="name" maxlength="80" value="${esc(user.name)}" required></label>
     <p class="small">Your name and email are saved so that Wilhelm can read your request. If he does not approve it, they are deleted. <a href="#/privacy">Privacy notice</a></p>
@@ -100,7 +103,7 @@ async function joinPage(mine) {
   $('#nj').onclick = () => { join.code = ''; route(); };
   $('#j').onsubmit = e => {
     e.preventDefault(); const name = $('#n').value.replace(/\s+/g, ' ').trim(); if (!name) { $('#j .err').textContent = 'Write your name.'; return; }
-    busy($('#j .btn'), 'Sending…', async () => { await learner.join(user.email, name, inv); join.code = ''; profile = await learner.profile(user.email); toast('Your request is sent.'); route(); });
+    busy($('#j .btn'), 'Sending…', async () => { if (!linkLive(inv)) return route(); await learner.join(user.email, name, inv); join.code = ''; profile = await learner.profile(user.email); toast('Your request is sent.'); route(); });
   };
 }
 /** The request is sent, and the teacher has not answered yet. */
@@ -132,7 +135,7 @@ async function home(mine) {
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
   const q = nextQuote();
-  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}</div>
+  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}<a class="btn ghost" href="#/notes">Lesson notes</a></div>
     <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>
     <ol class="lessons">${rows.map(r => `<li><a href="#/lesson/${r.l.id}/${r.next}"><span class="num">${r.i + 1}</span><span class="name">${esc(r.l.title)}${r.w?.teacher?.note ? '<em>Wilhelm left you a note</em>' : ''}</span><span class="state ${r.started && !r.g ? 'part' : ''}">${r.state}</span>${chip(r.g)}</a></li>`).join('')}</ol></main>`;
   $('#quote').onclick = e => { if (e.target.id === 'more') { $('#quote').innerHTML = quoteHtml(nextQuote()); $('#more').focus(); } };
