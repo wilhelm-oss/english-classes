@@ -68,10 +68,12 @@ service cloud.firestore {
     match /students/{email} {
       allow read, write: if isTeacher();
       allow get: if verified() && me() == email;
-      // joining with a link: only for yourself, only into the group of an open link, never over an existing record
+      // asking to join with a link: only for yourself, only for the group of an open link, never over an existing record.
+      // The record starts closed. Only the teacher can open it.
       allow create: if verified() && me() == email
-        && request.resource.data.keys().hasOnly(['email', 'name', 'course', 'active', 'via', 'addedAt'])
-        && request.resource.data.email == email && request.resource.data.active == true && request.resource.data.addedAt == request.time
+        && request.resource.data.keys().hasOnly(['email', 'name', 'course', 'active', 'pending', 'via', 'addedAt'])
+        && request.resource.data.email == email && request.resource.data.active == false && request.resource.data.pending == true
+        && request.resource.data.addedAt == request.time
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
         && request.resource.data.via is string
         && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.on == true
