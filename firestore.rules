@@ -31,6 +31,12 @@ service cloud.firestore {
       return myRecord().course in get(/databases/$(database)/documents/topics/$(topic)).data.courses;
     }
 
+    // a join link works for its own group, while it is open, and only until its time is over
+    function openLink(code, course) {
+      let link = get(/databases/$(database)/documents/invites/$(code)).data;
+      return link.on == true && link.course == course && request.time < link.expires;
+    }
+
     // ---- lessons: each learner can open only the lessons of their own group ----
     match /courses/{course} {
       allow read, write: if isTeacher();
@@ -76,8 +82,7 @@ service cloud.firestore {
         && request.resource.data.addedAt == request.time
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
         && request.resource.data.via is string
-        && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.on == true
-        && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.course == request.resource.data.course;
+        && openLink(request.resource.data.via, request.resource.data.course);
       // leaving: the learner closes the record for good, and only then may delete it with everything in it
       allow delete: if left(email);
       allow update: if verified() && me() == email
