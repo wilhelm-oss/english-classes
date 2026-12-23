@@ -72,3 +72,9 @@ fieldset{border:0;margin:0;padding:0;min-width:0}fieldset.q{border-bottom:1px so
 .hello .btn{margin-right:.4rem}
 dialog.ask{border:0;border-radius:.8rem;padding:1.4rem 1.6rem;max-width:min(44rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto;color:var(--ink);box-shadow:0 1rem 3rem rgba(0,0,0,.3)}dialog.ask::backdrop{background:rgba(15,25,38,.6)}dialog.ask h2{margin-top:0}dialog.ask iframe{width:100%;height:22rem;border:1px solid var(--line);border-radius:.5rem}
 @media print{.top,.noprint,.crumb,#toast{display:none!important}}
+
+/* quotes, join links, language */
+.quote{margin:0 0 2rem;padding:1.4rem 1.6rem;background:var(--ink);color:#fff;border-radius:.8rem}.quote blockquote{background:none;padding:0;margin:0;font:1.4rem/1.45 var(--serif);max-width:44ch;text-wrap:balance}.quote figcaption{margin-top:.8rem;display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;align-items:baseline;justify-content:space-between;color:#dbe4ec;font-size:.98rem}.quote .link{color:var(--gold);margin-left:auto}
+.links{max-width:none}.links ul{list-style:none;padding:0;margin:0}.links li{padding:.9rem 0;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(9rem,14rem) 1fr;gap:.35rem 1rem;align-items:center}.links code{font-size:.92rem;overflow-wrap:anywhere;user-select:all;color:var(--mute)}.links .acts,.links li>.small{grid-column:2}.links .off strong,.links .off code{opacity:.5}
+@media(max-width:40rem){.links li{grid-template-columns:1fr}.links .acts,.links li>.small{grid-column:1}}
+.lang{display:flex;gap:1rem;margin:0 0 1rem}.lang [aria-pressed=true]{color:var(--ink);font-weight:700;text-decoration:none}.opt small{display:block;font-size:.95rem;color:var(--mute);margin:.15rem 0 .3rem}dialog.ask textarea{width:100%}
