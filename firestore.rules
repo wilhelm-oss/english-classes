@@ -50,6 +50,12 @@ service cloud.firestore {
         && 'heard' in get(/databases/$(database)/documents/students/$(me())/work/$(topic)).data;
     }
 
+    // links to join a group: whoever has the link can look it up, but nobody can list them
+    match /invites/{code} {
+      allow get: if true;
+      allow read, write: if isTeacher();
+    }
+
     // the address of the teacher's own Google Sheet
     match /settings/{id} {
       allow read, write: if isTeacher();
@@ -59,12 +65,20 @@ service cloud.firestore {
     match /students/{email} {
       allow read, write: if isTeacher();
       allow get: if verified() && me() == email;
+      // joining with a link: only for yourself, only into the group of an open link, never over an existing record
+      allow create: if verified() && me() == email
+        && request.resource.data.keys().hasOnly(['email', 'name', 'course', 'active', 'via', 'addedAt'])
+        && request.resource.data.email == email && request.resource.data.active == true && request.resource.data.addedAt == request.time
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && request.resource.data.via is string
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.on == true
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.course == request.resource.data.course;
       allow update: if enrolled() && me() == email
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen', 'consent'])
         && request.resource.data.lastSeen == request.time
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['consent'])
           || (request.resource.data.consent.at == request.time
-            && request.resource.data.consent.keys().hasOnly(['basic', 'mic', 'keep', 'v', 'at'])));
+            && request.resource.data.consent.keys().hasOnly(['basic', 'mic', 'cloud', 'keep', 'lang', 'v', 'at'])));
 
       // a dated copy of every choice: the learner adds one, and cannot change or remove it
       match /consents/{id} {
@@ -72,7 +86,7 @@ service cloud.firestore {
         allow read: if verified() && me() == email;
         allow create: if enrolled() && me() == email
           && request.resource.data.at == request.time
-          && request.resource.data.keys().hasOnly(['basic', 'mic', 'keep', 'v', 'at']);
+          && request.resource.data.keys().hasOnly(['basic', 'mic', 'cloud', 'keep', 'lang', 'v', 'at']);
       }
 
       match /work/{topic} {
