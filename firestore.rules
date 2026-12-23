@@ -24,6 +24,9 @@ service cloud.firestore {
     function agreed(choice) {
       return myRecord().get('consent', {}).get(choice, false) == true;
     }
+    function left(email) {
+      return verified() && me() == email && myRecord().get('leaving', false) == true;
+    }
     function inMyGroup(topic) {
       return myRecord().course in get(/databases/$(database)/documents/topics/$(topic)).data.courses;
     }
@@ -73,6 +76,11 @@ service cloud.firestore {
         && request.resource.data.via is string
         && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.on == true
         && get(/databases/$(database)/documents/invites/$(request.resource.data.via)).data.course == request.resource.data.course;
+      // leaving: the learner closes the record for good, and only then may delete it with everything in it
+      allow delete: if left(email);
+      allow update: if verified() && me() == email
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'leaving'])
+        && request.resource.data.active == false && request.resource.data.leaving == true;
       allow update: if enrolled() && me() == email
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen', 'consent'])
         && request.resource.data.lastSeen == request.time
@@ -84,6 +92,7 @@ service cloud.firestore {
       match /consents/{id} {
         allow read, delete: if isTeacher();
         allow read: if verified() && me() == email;
+        allow delete: if left(email);
         allow create: if enrolled() && me() == email
           && request.resource.data.at == request.time
           && request.resource.data.keys().hasOnly(['basic', 'mic', 'cloud', 'keep', 'lang', 'v', 'at']);
@@ -95,6 +104,7 @@ service cloud.firestore {
         }
         allow read, write: if isTeacher();
         allow read: if verified() && me() == email;
+        allow delete: if left(email);
         allow create: if enrolled() && me() == email && inMyGroup(topic) && agreed('basic')
           && request.resource.data.keys().hasOnly(allowedKeys());
         allow update: if enrolled() && me() == email && inMyGroup(topic) && agreed('basic')
