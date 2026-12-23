@@ -5,7 +5,7 @@ import * as F from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore
 import { firebaseConfig } from './config.js';
 
 const app = initializeApp(firebaseConfig), auth = A.getAuth(app), fs = F.getFirestore(app);
-const back = () => ({ url: location.origin + location.pathname });
+const back = () => { let j; try { j = localStorage.getItem('join'); } catch { /* private window */ } return { url: location.origin + location.pathname + (j ? '#/join/' + j : '') }; };
 const read = async ref => { const s = await F.getDoc(ref); return s.exists() ? { id: s.id, ...s.data() } : null; };
 const all = async q => (await F.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
 const student = e => F.doc(fs, 'students', e), workDoc = (e, t) => F.doc(fs, 'students', e, 'work', t);
@@ -37,6 +37,9 @@ export async function googleKey(...need) {
 export const project = firebaseConfig.projectId;
 
 export const learner = {
+  invite: code => read(F.doc(fs, 'invites', code)),
+  /** Join a group with a link. The database checks that the link is real and open. */
+  join: (e, name, inv) => F.setDoc(student(e), { email: e, name, course: inv.course, active: true, via: inv.id, addedAt: F.serverTimestamp() }),
   profile: e => read(student(e)),
   /** Save the choices, and add a dated copy that nobody but the teacher can remove. */
   consent: async (e, c) => {
@@ -61,6 +64,9 @@ export const learner = {
 };
 
 export const teacher = {
+  invites: () => all(F.collection(fs, 'invites')),
+  saveInvite: (code, data) => F.setDoc(F.doc(fs, 'invites', code), data, { merge: true }),
+  dropInvite: code => F.deleteDoc(F.doc(fs, 'invites', code)),
   students: () => all(F.collection(fs, 'students')),
   courses: async () => (await all(F.collection(fs, 'courses'))).sort((a, b) => a.order - b.order),
   topics: () => all(F.collection(fs, 'topics')),
@@ -68,6 +74,7 @@ export const teacher = {
   listenKeys: async () => Object.fromEntries((await all(F.collection(fs, 'listenKeys'))).map(k => [k.id, k])),
   everyWork: async () => (await F.getDocs(F.collectionGroup(fs, 'work'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
   addStudent: (e, data) => F.setDoc(student(e), { email: e, active: true, addedAt: F.serverTimestamp(), ...data }, { merge: true }),
+  reported: e => F.updateDoc(student(e), { mailedAt: F.serverTimestamp() }),
   updateStudent: (e, data) => F.updateDoc(student(e), data),
   /** Delete everything the database holds about one learner. The learner's own record goes last, so it can be tried again. */
   removeStudent: async e => {

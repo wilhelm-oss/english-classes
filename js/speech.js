@@ -1,6 +1,9 @@
 // Records the learner's voice and turns it into text inside this device. The voice is never sent to a speech service.
 export const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode && window.Worker && window.WebAssembly);
 export const MAX_SECONDS = 120;
+// The browser's own speech service. It sends the voice to the browser's maker, so it runs only for learners who chose it.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+export const canCloud = !!SR;
 const RATE = 16000;
 
 // ---------- the private speech marker ----------
@@ -71,6 +74,46 @@ export class Take {
     try { transcript = (await Promise.all(this.texts)).filter(Boolean).join(' '); } catch (e) { console.error(e); problem = 'marker'; }
     const blob = this.chunks.length ? new Blob(this.chunks, { type: this.rec.mimeType || 'audio/webm' }) : null;
     if (!this.dead) this.onEnd({ transcript, seconds: Math.round(this.seconds()), blob, problem });
+  }
+  cancel() { this.dead = true; this.onEnd = () => {}; this.stop(); }
+}
+
+/** The same recorder with the browser's speech service. Used only after the learner's yes. */
+export class CloudTake {
+  constructor({ keep, onText, onTime, onEnd }) { Object.assign(this, { keep, onText, onTime, onEnd }); this.kept = ''; this.now = ''; this.chunks = []; }
+  async start() {
+    // Android phones cannot record and recognise speech at the same moment, so marking comes first there.
+    if (this.keep && navigator.mediaDevices?.getUserMedia && window.MediaRecorder && !/Android/i.test(navigator.userAgent)) {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (this.dead) return this.stream.getTracks().forEach(t => t.stop());
+      const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported?.(t));
+      this.rec = new MediaRecorder(this.stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 24000 });
+      this.rec.ondataavailable = e => e.data.size && this.chunks.push(e.data); this.rec.start(1000);
+    }
+    this.live = true; this.t0 = Date.now(); this.listen();
+    this.tick = setInterval(() => { const s = this.seconds(); this.onTime(s); if (s >= MAX_SECONDS) this.stop(); }, 250);
+  }
+  seconds() { return ((this.t1 || Date.now()) - this.t0) / 1000; }
+  listen() {
+    const r = this.sr = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = true;
+    r.onresult = e => {
+      let fin = '', mid = '';
+      for (const x of e.results) { const t = x[0].transcript.trim(); if (!x.isFinal) mid += ' ' + t; else if (fin && t.toLowerCase().startsWith(fin.trim().toLowerCase())) fin = t; else fin += ' ' + t; }
+      this.now = fin; this.mid = mid; this.onText?.(this.text(), mid.trim());
+    };
+    r.onerror = e => { if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(e.error)) { this.problem = e.error; this.noRestart = true; } };
+    r.onend = () => { this.kept = this.text(); this.now = ''; if (this.live && !this.noRestart) { try { this.listen(); } catch { /* the service is still closing */ } } else this.srDone?.(); this.srOver = !this.live || this.noRestart; };
+    try { r.start(); } catch { this.srOver = true; }
+  }
+  text() { return `${this.kept} ${this.now}`.replace(/\s+/g, ' ').trim(); }
+  async stop() {
+    if (!this.live) { this.dead = true; return; } this.live = false; this.t1 = Date.now(); clearInterval(this.tick); this.onStop?.();
+    const waits = [];
+    if (this.sr && !this.srOver) waits.push(new Promise(ok => { this.srDone = ok; setTimeout(ok, 2500); try { this.sr.stop(); } catch { ok(); } }));
+    if (this.rec && this.rec.state !== 'inactive') waits.push(new Promise(ok => { this.rec.onstop = ok; this.rec.stop(); }));
+    await Promise.all(waits); this.stream?.getTracks().forEach(t => t.stop());
+    const blob = this.chunks.length ? new Blob(this.chunks, { type: this.rec.mimeType || 'audio/webm' }) : null;
+    this.onEnd({ transcript: this.text() || (this.mid || '').trim(), seconds: Math.round(this.seconds()), blob, problem: this.problem });
   }
   cancel() { this.dead = true; this.onEnd = () => {}; this.stop(); }
 }

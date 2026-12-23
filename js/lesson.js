@@ -1,7 +1,7 @@
 // One lesson: watch, write, listen, speak, result.
 import { learner } from './db.js';
 import { spokenDone, markWriting, markListening, markReading, markSpoken, total, grade } from './marking.js';
-import { Take, prepare, say, act, hush, canRecord, MAX_SECONDS } from './speech.js';
+import { Take, CloudTake, prepare, say, act, hush, canRecord, canCloud, MAX_SECONDS } from './speech.js';
 import { esc, $, $$, app, toast, chip, busy, day, thisPage } from './ui.js';
 
 let take, urls = [];
@@ -146,13 +146,14 @@ async function showListening(S) {
 }
 
 // ---------- speak ----------
+const byCloud = S => !!(S.consent.cloud && canCloud), canSpeak = S => S.consent.mic && (byCloud(S) || canRecord);
 const PARTS = { reading: 'Read the text aloud', answer: 'Answer in your own words' };
 function speak(S) {
   const s = S.work.speaking || {}, c = S.consent;
-  if (S.typing ?? (!c.mic || s.typed || !canRecord)) return typed(S);
+  if (S.typing ?? (!canSpeak(S) || s.typed)) return typed(S);
   $('#step').innerHTML = `<h2>Speaking activity</h2>
     <p>Press Record, speak clearly, and press Stop. Your mark comes a few seconds later. You can record again; your best result counts.</p>
-    <p class="small">Your voice is marked inside this device and is never sent to a speech or AI service. ${c.keep ? 'Your recording is also saved for Wilhelm, as you chose.' : 'The sound is thrown away as soon as it is marked, as you chose.'} ${S.preview ? '' : '<a href="#/choices">Change my choices</a>'}</p>
+    <p class="small">${byCloud(S) ? 'As you chose, the speech service of your browser (for example Google in Chrome) turns your voice into text.' : 'Your voice is marked inside this device and is not sent to a speech service.'} ${c.keep ? 'Your recording is saved for Wilhelm, as you chose.' : 'This site does not keep your voice, as you chose.'} ${S.preview ? '' : '<a href="#/choices">Change my choices</a>'}</p>
     <p class="small" id="load" role="status"></p>
     <p><button type="button" class="link" id="type">I do not want to use my voice today. Let me type.</button></p>
     <div class="part" id="p-reading"><h3>1. ${PARTS.reading}</h3><p class="passage">${esc(S.topic.passage)}</p>${panel('reading')}</div>
@@ -160,7 +161,7 @@ function speak(S) {
     <div id="after"></div>`;
   $('#type').onclick = () => { leaveLesson(); S.typing = true; speak(S); };
   const load = $('#load'), tell = t => { if (load.isConnected) load.textContent = t; };
-  prepare(p => tell(`Getting the private speech marker ready: ${Math.min(99, Math.round(p * 100))}%. This download happens once.`)).then(() => tell(''), e => { console.error(e); tell('The speech marker could not be downloaded. Check your connection and open this page again, or type your answer.'); });
+  if (!byCloud(S)) prepare(p => tell(`Getting the private speech marker ready: ${Math.min(99, Math.round(p * 100))}%. This download happens once.`)).then(() => tell(''), e => { console.error(e); tell('The speech marker could not be downloaded. Check your connection and open this page again, or type your answer.'); });
   for (const p of Object.keys(PARTS)) { wire(S, p); if (s[p]) report(S, p, s[p], true); }
   after(S);
 }
@@ -172,12 +173,13 @@ function wire(S, p) {
   const idle = () => { btn.textContent = 'Record again'; btn.classList.remove('on'); $$('.record').forEach(b => (b.disabled = false)); };
   btn.addEventListener('click', async () => {
     if (take) return take.stop();
-    hush(); live.textContent = ''; $('.report', box).innerHTML = ''; btn.disabled = true; take = new Take({
+    hush(); live.textContent = ''; $('.report', box).innerHTML = ''; btn.disabled = true; take = new (byCloud(S) ? CloudTake : Take)({
       keep: S.consent.keep,
+      onText: (t, mid) => { live.innerHTML = `${esc(t)} <i>${esc(mid)}</i>`; },
       onTime: s => { time.textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')} of ${MAX_SECONDS / 60}:00`; },
       onEnd: async out => { take = null; live.textContent = ''; time.textContent = ''; try { await finish(S, p, out); } catch (e) { console.error(e); toast('Your result could not be saved. Check your connection and record again.', true); } idle(); },
     });
-    take.onStop = () => { btn.disabled = true; btn.textContent = 'Marking…'; live.textContent = 'Marking your speech on this device. This can take up to a minute on a phone.'; };
+    take.onStop = () => { btn.disabled = true; btn.textContent = 'Marking…'; if (!byCloud(S)) live.textContent = 'Marking your speech on this device. This can take up to a minute on a phone.'; };
     try { await take.start(); if (!take) return; btn.disabled = false; btn.textContent = 'Stop'; btn.classList.add('on'); $$('.record').forEach(b => b !== btn && (b.disabled = true)); live.textContent = 'Recording. Start speaking.'; }
     catch (e) { take = null; idle(); toast(e?.name === 'NotAllowedError' ? 'Allow the microphone for this site, then try again.' : 'No microphone was found.', true); }
   });
@@ -187,7 +189,7 @@ const pct = s => { const a = s.reading?.score, b = s.answer?.score; return a == 
 async function finish(S, p, out) {
   const box = $('#p-' + p); if (!box) return;
   if (!out.transcript) {
-    $('.report', box).innerHTML = `<p class="warn">${out.problem ? 'The speech marker did not work. Check your connection and record again, or type your answer.' : 'I could not hear any words. Check your microphone, move closer and record again.'}</p>`;
+    $('.report', box).innerHTML = `<p class="warn">${out.problem === 'not-allowed' ? 'Allow the microphone for this site, then record again.' : out.problem ? 'The speech service did not work. Check your connection and record again, or type your answer.' : 'I could not hear any words. Check your microphone, move closer and record again.'}</p>`;
     return;
   }
   let r;
@@ -208,7 +210,7 @@ async function finish(S, p, out) {
 }
 /** The speaking task without a voice: the learner types the answer. It counts exactly the same. */
 function typed(S) {
-  const s = S.work.speaking || {}, was = s.typed ? s.answer?.transcript : '', voice = S.consent.mic && canRecord;
+  const s = S.work.speaking || {}, was = s.typed ? s.answer?.transcript : '', voice = canSpeak(S);
   $('#step').innerHTML = `<h2>Speaking activity, without recording</h2><p>Nothing is recorded here. Your typed answer counts the same as a spoken one.</p>
     ${voice ? '<p><button type="button" class="link" id="voice">Use my voice instead</button></p>' : S.preview ? '' : '<p class="small">Would you like to use your voice? <a href="#/choices">Change my choices</a></p>'}
     <div class="part"><h3>1. Read aloud, only for you</h3><p class="passage">${esc(S.topic.passage)}</p><p><button type="button" class="btn ghost" id="model">Listen to the text</button></p><p class="small">Listen, then read it aloud. Nobody hears you, and it is not marked.</p></div>
