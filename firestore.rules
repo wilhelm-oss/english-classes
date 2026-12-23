@@ -20,6 +20,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/students/$(me()))
         && myRecord().active == true;
     }
+    // the learner's own choices, saved on the first visit
+    function agreed(choice) {
+      return myRecord().get('consent', {}).get(choice, false) == true;
+    }
     function inMyGroup(topic) {
       return myRecord().course in get(/databases/$(database)/documents/topics/$(topic)).data.courses;
     }
@@ -51,18 +55,30 @@ service cloud.firestore {
       allow read, write: if isTeacher();
       allow get: if verified() && me() == email;
       allow update: if enrolled() && me() == email
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen'])
-        && request.resource.data.lastSeen == request.time;
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen', 'consent'])
+        && request.resource.data.lastSeen == request.time
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['consent'])
+          || (request.resource.data.consent.at == request.time
+            && request.resource.data.consent.keys().hasOnly(['basic', 'mic', 'keep', 'ai', 'v', 'at'])));
+
+      // a dated copy of every choice: the learner adds one, and cannot change or remove it
+      match /consents/{id} {
+        allow read, delete: if isTeacher();
+        allow read: if verified() && me() == email;
+        allow create: if enrolled() && me() == email
+          && request.resource.data.at == request.time
+          && request.resource.data.keys().hasOnly(['basic', 'mic', 'keep', 'ai', 'v', 'at']);
+      }
 
       match /work/{topic} {
         function allowedKeys() {
-          return ['first', 'writing', 'practice', 'heard', 'listening', 'speaking', 'updatedAt'];
+          return ['first', 'writing', 'practice', 'heard', 'listening', 'speaking', 'ai', 'updatedAt'];
         }
         allow read, write: if isTeacher();
         allow read: if verified() && me() == email;
-        allow create: if enrolled() && me() == email && inMyGroup(topic)
+        allow create: if enrolled() && me() == email && inMyGroup(topic) && agreed('basic')
           && request.resource.data.keys().hasOnly(allowedKeys());
-        allow update: if enrolled() && me() == email && inMyGroup(topic)
+        allow update: if enrolled() && me() == email && inMyGroup(topic) && agreed('basic')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowedKeys())
           // the first set of answers can never be changed
           && (!('first' in resource.data) || request.resource.data.first == resource.data.first)
@@ -71,8 +87,9 @@ service cloud.firestore {
 
       match /audio/{name} {
         allow read, delete: if isTeacher();
-        allow get: if verified() && me() == email;
-        allow create, update: if enrolled() && me() == email
+        // learners can always hear and delete their own recordings; new ones need their yes
+        allow read, delete: if verified() && me() == email;
+        allow create, update: if enrolled() && me() == email && agreed('keep')
           && request.resource.data.keys().hasOnly(['data', 'mime', 'seconds', 'at'])
           && request.resource.data.data is bytes
           && request.resource.data.data.size() < 950000;
