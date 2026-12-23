@@ -10,4 +10,4 @@ export const firebaseConfig = {
 };
 
 // AI advice: Google's free Gemini service. Set on to false to switch it off for everybody.
-export const AI = { on: false, models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'], siteKey: '' };
+export const AI = { on: true, models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'], siteKey: '6Lc58k4uAAAAAHHj6pdB-_9DjbsQPsD57JjmdR1f' };
