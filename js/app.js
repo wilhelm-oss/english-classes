@@ -2,7 +2,7 @@ import { session, learner } from './db.js';
 import { TEACHER_EMAIL } from './config.js';
 import { total, grade, spokenDone } from './marking.js';
 import { lessonPage, leaveLesson } from './lesson.js';
-import { choicesPage, privacyPage, choicesOf } from './consent.js';
+import { choicesPage, privacyPage, choicesOf, leaving } from './consent.js';
 import { teacherPage } from './teacher.js';
 import { gather, pageHtml } from './report.js';
 import { nextQuote } from './quotes.js';
@@ -15,6 +15,7 @@ const isTeacher = () => user?.verified && user.email === TEACHER_EMAIL;
 const header = () => `<header class="top">${brand}<div class="who"><span>${esc(profile?.name || user.email)}</span>${profile?.consent && !isTeacher() ? '<a class="link" href="#/choices">My choices</a>' : ''}<button class="link" id="out">Sign out</button></div></header>`;
 
 session.watch(async u => {
+  if (session.quiet && !u) { session.quiet = false; user = null; return; } // the goodbye page stays on the screen
   user = u; profile = course = null;
   if (u?.verified && !isTeacher()) {
     try { profile = await learner.profile(u.email); if (profile?.active) { course = await learner.course(profile.course); if (choicesOf(profile).basic) learner.seen(u.email).catch(() => {}); } }
@@ -44,6 +45,7 @@ async function route() {
       const inv = await learner.invite(join.code).catch(() => null); join.code = '';
       if (inv && inv.course !== profile.course) toast(`You are already in ${course?.name || 'another group'}. Ask Wilhelm if you want to change.`);
     }
+    if (profile?.leaving) { app().innerHTML = `${header()}<main class="narrow"><h1>Your data is not fully deleted yet</h1><p>The deletion stopped before the end. Press the button to finish it.</p><p class="go"><button class="btn" id="fin">Finish deleting my data</button></p></main>`; $('#fin').onclick = () => leaving(user.email); return; }
     if (!profile || !profile.active || !course) return noClass();
     const consent = choicesOf(profile);
     if (!consent.basic || page === 'choices') return await choicesPage({ email: user.email, profile, header: header(), first: !consent.basic, done: c => { profile.consent = { ...c, at: new Date() }; if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; } });
@@ -105,7 +107,8 @@ function checkInbox() {
 }
 function noClass() {
   try { Object.keys(localStorage).filter(k => k.startsWith('draft:')).forEach(k => localStorage.removeItem(k)); } catch { /* private window */ }
-  app().innerHTML = `${header()}<main class="narrow"><h1>${profile && !profile.active ? 'Your access is paused' : 'You are not in a class yet'}</h1><p>You are signed in as <strong>${esc(user.email)}</strong>. ${profile && !profile.active ? 'Contact Wilhelm to open your class again.' : 'Ask Wilhelm to add this email to your class. If you gave him a different email, sign out and use that one.'}</p><p class="go"><button class="btn" onclick="location.reload()">Try again</button> <a class="btn ghost" href="#/privacy">Privacy notice</a></p></main>`;
+  app().innerHTML = `${header()}<main class="narrow"><h1>${profile && !profile.active ? 'Your access is paused' : 'You are not in a class yet'}</h1><p>You are signed in as <strong>${esc(user.email)}</strong>. ${profile && !profile.active ? 'Contact Wilhelm to open your class again.' : 'Ask Wilhelm to add this email to your class. If you gave him a different email, sign out and use that one.'}</p><p class="go"><button class="btn" onclick="location.reload()">Try again</button> <a class="btn ghost" href="#/privacy">Privacy notice</a> <button class="btn ghost" id="bye">Delete all my data</button></p></main>`;
+  $('#bye').onclick = () => leaving(user.email);
 }
 async function home(mine) {
   document.body.dataset.level = course.level;

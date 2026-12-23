@@ -20,6 +20,16 @@ export const session = {
   recheck: async () => { await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); return auth.currentUser.emailVerified; },
   reset: e => A.sendPasswordResetEmail(auth, e, back()),
   signOut: () => A.signOut(auth),
+  // Before a sign-in is deleted, Google asks for proof that it is really this person, if they signed in some time ago.
+  fresh: () => Date.now() - Date.parse(auth.currentUser.metadata.lastSignInTime) < 24e4,
+  byGoogle: () => auth.currentUser.providerData.some(p => p.providerId === 'google.com'),
+  needsPassword: () => !session.fresh() && !session.byGoogle(),
+  prove: async pw => {
+    if (session.fresh()) return; const u = auth.currentUser;
+    if (session.byGoogle()) { const p = new A.GoogleAuthProvider(); p.setCustomParameters({ login_hint: u.email }); return A.reauthenticateWithPopup(u, p); }
+    return A.reauthenticateWithCredential(u, A.EmailAuthProvider.credential(u.email, pw || ''));
+  },
+  erase: () => A.deleteUser(auth.currentUser),
 };
 
 /** Permission from the teacher's own Google account, asked only when a button needs it. Kept in memory for under an hour. */
@@ -48,6 +58,13 @@ export const learner = {
     await b.commit();
   },
   wipeAudio: async e => { const d = (await F.getDocs(F.collection(fs, 'students', e, 'audio'))).docs; for (const x of d) await F.deleteDoc(x.ref); return d.length; },
+  /** Delete everything about yourself. The record is closed first, so that nothing can be added, and goes last. */
+  leave: async e => {
+    if (!(await read(student(e)))) return; // already gone: only the sign-in is left
+    await F.updateDoc(student(e), { active: false, leaving: true });
+    for (const part of ['audio', 'work', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
+    await F.deleteDoc(student(e));
+  },
   dropAudio: (e, name) => F.deleteDoc(F.doc(fs, 'students', e, 'audio', name)),
   seen: e => F.updateDoc(student(e), { lastSeen: F.serverTimestamp() }),
   course: id => read(F.doc(fs, 'courses', id)),
