@@ -1,0 +1,60 @@
+// Everything that talks to Firebase lives here.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import * as F from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { firebaseConfig } from './config.js';
+
+const app = initializeApp(firebaseConfig), auth = A.getAuth(app), fs = F.getFirestore(app);
+const back = () => ({ url: location.origin + location.pathname });
+const read = async ref => { const s = await F.getDoc(ref); return s.exists() ? { id: s.id, ...s.data() } : null; };
+const all = async q => (await F.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() }));
+const student = e => F.doc(fs, 'students', e), workDoc = (e, t) => F.doc(fs, 'students', e, 'work', t);
+const plain = x => JSON.parse(JSON.stringify(x));
+
+export const session = {
+  watch: cb => A.onAuthStateChanged(auth, u => cb(u && { email: (u.email || '').toLowerCase(), name: u.displayName || '', verified: u.emailVerified })),
+  google: () => { const p = new A.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return A.signInWithPopup(auth, p); },
+  signIn: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
+  signUp: async (e, p) => { const c = await A.createUserWithEmailAndPassword(auth, e, p); await A.sendEmailVerification(c.user, back()); },
+  sendCheck: () => A.sendEmailVerification(auth.currentUser, back()),
+  recheck: async () => { await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); return auth.currentUser.emailVerified; },
+  reset: e => A.sendPasswordResetEmail(auth, e, back()),
+  signOut: () => A.signOut(auth),
+};
+
+export const learner = {
+  profile: e => read(student(e)),
+  seen: e => F.updateDoc(student(e), { lastSeen: F.serverTimestamp() }),
+  course: id => read(F.doc(fs, 'courses', id)),
+  topic: id => read(F.doc(fs, 'topics', id)),
+  key: id => read(F.doc(fs, 'keys', id)),
+  allWork: e => all(F.collection(fs, 'students', e, 'work')),
+  work: (e, t) => read(workDoc(e, t)),
+  save: (e, t, data) => F.setDoc(workDoc(e, t), { ...plain(data), updatedAt: F.serverTimestamp() }, { merge: true }),
+  saveAudio: async (e, name, blob, seconds) => F.setDoc(F.doc(fs, 'students', e, 'audio', name), {
+    data: F.Bytes.fromUint8Array(new Uint8Array(await blob.arrayBuffer())), mime: blob.type, seconds, at: F.serverTimestamp(),
+  }),
+  audio: async (e, name) => { const a = await read(F.doc(fs, 'students', e, 'audio', name)); return a && new Blob([a.data.toUint8Array()], { type: a.mime }); },
+};
+
+export const teacher = {
+  students: () => all(F.collection(fs, 'students')),
+  courses: async () => (await all(F.collection(fs, 'courses'))).sort((a, b) => a.order - b.order),
+  topics: () => all(F.collection(fs, 'topics')),
+  keys: async () => Object.fromEntries((await all(F.collection(fs, 'keys'))).map(k => [k.id, k])),
+  everyWork: async () => (await F.getDocs(F.collectionGroup(fs, 'work'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
+  addStudent: (e, data) => F.setDoc(student(e), { email: e, active: true, addedAt: F.serverTimestamp(), ...data }, { merge: true }),
+  updateStudent: (e, data) => F.updateDoc(student(e), data),
+  removeStudent: async e => {
+    for (const part of ['work', 'audio']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
+    await F.deleteDoc(student(e));
+  },
+  note: (e, t, data) => F.setDoc(workDoc(e, t), { teacher: { ...data, at: F.serverTimestamp() } }, { merge: true }),
+  resetWork: async (e, t) => { for (const n of ['reading', 'answer']) await F.deleteDoc(F.doc(fs, 'students', e, 'audio', `${t}_${n}`)); await F.deleteDoc(workDoc(e, t)); },
+  setVideo: (id, video) => F.updateDoc(F.doc(fs, 'topics', id), { video }),
+  importLessons: async file => {
+    const b = F.writeBatch(fs);
+    for (const part of ['courses', 'topics', 'keys']) for (const [id, v] of Object.entries(file[part])) b.set(F.doc(fs, part, id), v);
+    await b.commit();
+  },
+};
