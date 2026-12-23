@@ -91,7 +91,7 @@ const ERRORS = [
   [/\bdon't \w+ (nothing|nobody|never)\b|\bdoesn't \w+ (nothing|nobody|never)\b/i, 'Use only one negative: I don’t know anything.'],
   [/\b(is|was|are|were) (depend|happen|belong)(s|ed)?\b/i, 'Do not add be before verbs such as depend, happen and belong.'],
   [/\bfor (learn|improve|get|find|have|make|speak)\b/i, 'To give a purpose, use to + verb: to learn, to improve.'],
-  [/\bactually\b.*\b(now|today|these days)\b/i, 'Actually means in fact. For the present moment, use currently or now.'],
+  [/\bactually\b[^.!?,]{0,45}\b(now|today|these days)\b/i, 'Actually means in fact. For the present moment, use currently or now.'],
   [/\b(a) (hour|honest|university (?!)|apple|engineer|english|important|interesting|excellent|office|idea|hour|old|easy|open)\b/i, 'Use an before a vowel sound: an engineer, an hour.'],
 ];
 export function commonErrors(text) {
