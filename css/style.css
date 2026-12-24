@@ -100,3 +100,13 @@ mark.new{background:#fbe6b8;color:inherit;font-weight:700}
 .note h2{color:var(--acc);margin-top:1.8rem}.note li{margin:.35rem 0;max-width:68ch}.note td,.note th{vertical-align:top}.note thead th{background:var(--tint);color:var(--ink)}.nb{white-space:nowrap}
 .nex,.nwrong{list-style:none;padding:0}.nex q{quotes:none;font-weight:600;margin-right:.4rem}.nex span{color:var(--mute)}.nex .nb{color:inherit}.nex b{color:var(--acc)}.nwrong li{margin:.9rem 0!important}.nwrong p{margin:0;padding-left:1.6rem;position:relative}.nwrong i{position:absolute;left:0;font-style:normal;font-weight:700}.no i{color:var(--no)}.yes i{color:var(--ok)}.nwrong .no{color:var(--no)}.nwrong .why{color:var(--mute)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.n-key{background:var(--tint);border-radius:.6rem;padding:1rem 1.25rem;margin:1.8rem 0}.n-key h2{margin:0}.n-key ul{padding-left:1.2rem;margin-bottom:0}.blank{display:inline-block;width:5rem;border-bottom:2px solid var(--mute)}
+
+/* about the teacher */
+.about{display:grid;grid-template-columns:minmax(12rem,17rem) 1fr;gap:1rem 2.5rem;align-items:start;margin-top:1rem}.about figure{margin:0}.about img{width:100%;height:auto;display:block;border-radius:.8rem}.about>div:only-child{grid-column:1/-1}.lead{font:1.3rem/1.45 var(--serif);color:var(--acc)}.about h2{margin-top:1.7rem}.about li{margin:.3rem 0;max-width:68ch}
+.teacher{display:flex;align-items:center;gap:1rem;padding:.8rem 1rem;margin:0 0 2rem;border:1px solid var(--line);border-radius:.8rem;color:inherit;text-decoration:none}.teacher:hover{background:var(--soft)}.teacher img{width:4rem;height:4rem;border-radius:50%;object-fit:cover;object-position:50% 12%;flex:none}.teacher>span:nth-of-type(1){flex:1}.teacher strong{display:block;font:700 1.2rem var(--serif)}.teacher small{display:block}.teacher .more{color:var(--acc);font-weight:600;white-space:nowrap}
+.look{border:1px solid var(--line);border-radius:.8rem;padding:1rem 1.5rem 1.5rem;margin-top:1rem}#ab,#ex{max-width:52rem}
+@media(max-width:46rem){.about{grid-template-columns:1fr}.about figure{max-width:15rem}}
+/* extra assignments */
+.extras{margin:1.5rem 0 2.5rem}.extras h2{margin:0 0 .6rem}.after{margin-bottom:.6rem}.note1{white-space:pre-wrap;font-weight:400}
+.pdf{height:min(80vh,50rem);overflow:auto;background:#dfe5ea;border:1px solid var(--line);border-radius:.6rem;padding:.6rem}.pdf .page{background:#fff;margin:0 auto .6rem;box-shadow:0 1px 4px rgba(0,0,0,.2)}.pdf canvas{display:block;width:100%;height:auto}
+.wait1{border-bottom:1px solid var(--line);padding:.8rem 0;margin:0;max-width:none}.edit textarea{width:100%}#ex details textarea{width:100%}.tabs{overflow-x:auto}.tabs a{white-space:nowrap}.q legend{max-width:62ch}
