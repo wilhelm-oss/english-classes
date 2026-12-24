@@ -65,14 +65,18 @@ service cloud.firestore {
       allow get: if enrolled() && resource.data.show == true;
     }
 
-    // ---- extra assignments: only for the groups they are sent to, and only while they are visible ----
+    // ---- extra assignments: only for the groups or the single learners they are sent to, and only while they are visible ----
+    // A single learner has the assignment in his or her own record, so nobody can see who else received it.
+    function sentToMe(id, courses) {
+      return myRecord().course in courses || id in myRecord().get('extras', {});
+    }
     function myExtra(id) {
       let x = get(/databases/$(database)/documents/extras/$(id)).data;
-      return x.open == true && myRecord().course in x.courses;
+      return x.open == true && sentToMe(id, x.courses);
     }
     match /extras/{id} {
       allow read, write: if isTeacher();
-      allow get: if enrolled() && resource.data.open == true && myRecord().course in resource.data.courses;
+      allow get: if enrolled() && resource.data.open == true && sentToMe(id, resource.data.courses);
       match /parts/{n} {
         allow read, write: if isTeacher();
         allow get: if enrolled() && myExtra(id);
