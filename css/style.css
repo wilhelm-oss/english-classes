@@ -110,3 +110,4 @@ mark.new{background:#fbe6b8;color:inherit;font-weight:700}
 .extras{margin:1.5rem 0 2.5rem}.extras h2{margin:0 0 .6rem}.after{margin-bottom:.6rem}.note1{white-space:pre-wrap;font-weight:400}
 .pdf{height:min(80vh,50rem);overflow:auto;background:#dfe5ea;border:1px solid var(--line);border-radius:.6rem;padding:.6rem}.pdf .page{background:#fff;margin:0 auto .6rem;box-shadow:0 1px 4px rgba(0,0,0,.2)}.pdf canvas{display:block;width:100%;height:auto}
 .wait1{border-bottom:1px solid var(--line);padding:.8rem 0;margin:0;max-width:none}.edit textarea{width:100%}#ex details textarea{width:100%}.tabs{overflow-x:auto}.tabs a{white-space:nowrap}.q legend{max-width:62ch}
+.pick{max-height:20rem;overflow:auto}.pick small{display:block}.ingroup{opacity:.6}.ingroup small::after{content:' (already in a ticked group)'}
