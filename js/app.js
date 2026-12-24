@@ -7,6 +7,8 @@ import { teacherPage } from './teacher.js';
 import { gather, pageHtml } from './report.js';
 import { learnerGuide } from './guide.js';
 import { notesPage } from './notes.js';
+import { aboutCard, aboutPage, forgetAbout } from './about.js';
+import { extraCard, extraPage, leaveExtra } from './extra.js';
 import { nextQuote } from './quotes.js';
 import { esc, $, app, toast, explain, brand, chip, busy, newPage, homeLink, linkLive } from './ui.js';
 
@@ -18,7 +20,7 @@ const header = () => `<header class="top">${brand}<div class="who"><span>${esc(p
 
 session.watch(async u => {
   if (session.quiet && !u) { session.quiet = false; user = null; return; } // the goodbye page stays on the screen
-  user = u; profile = course = null;
+  user = u; profile = course = null; forgetAbout();
   if (u?.verified && !isTeacher()) {
     try { profile = await learner.profile(u.email); if (profile?.active) { course = await learner.course(profile.course); if (choicesOf(profile).basic) learner.seen(u.email).catch(() => {}); } }
     catch (e) { console.error(e); if (e.code === 'unavailable') toast(explain(e), true); }
@@ -29,7 +31,7 @@ addEventListener('hashchange', route);
 document.addEventListener('click', e => { if (e.target.id === 'out') { history.replaceState(null, '', '#/'); session.signOut(); } });
 
 async function route() {
-  leaveLesson(); newPage(); const mine = ++run; scrollTo(0, 0); delete document.body.dataset.level;
+  leaveLesson(); leaveExtra(); newPage(); const mine = ++run; scrollTo(0, 0); delete document.body.dataset.level;
   if (user === undefined) return;
   const j = location.hash.match(/^#\/join\/([A-Za-z0-9]{8,40})$/); if (j) { join.code = j[1]; history.replaceState(null, '', '#/'); }
   if (location.hash === '#/privacy') return privacyPage(user ? header() : '');
@@ -57,6 +59,8 @@ async function route() {
     if (!consent.basic || page === 'choices') return await choicesPage({ email: user.email, profile, header: header(), first: !consent.basic, done: c => { profile.consent = { ...c, at: new Date() }; if (location.hash === '#/' || !location.hash) route(); else location.hash = '#/'; } });
     if (page === 'lesson') { const n = course.lessons.findIndex(l => l.id === id); return await lessonPage({ email: user.email, topicId: id, number: n + 1, step: ['watch', 'words', 'write', 'listen', 'speak', 'result'].includes(step) ? step : 'watch', header: header(), consent, name: profile.name || '' }); }
     if (page === 'notes') return await notesPage({ id, course, header: header() });
+    if (page === 'teacher') return await aboutPage(header());
+    if (page === 'extra' && id) return await extraPage({ email: user.email, id, header: header() });
     if (page === 'report') return await report(mine);
     await home(mine);
   } catch (e) { if (e?.stale) return; console.error(e); if (mine === run) app().innerHTML = `${header()}<main><h1>This page did not open</h1><p>${esc(explain(e))}</p><p class="go"><a class="btn" href="#/">Go back</a></p></main>`; }
@@ -127,7 +131,8 @@ function noClass() {
 }
 async function home(mine) {
   document.body.dataset.level = course.level;
-  const work = Object.fromEntries((await learner.allWork(user.email)).map(w => [w.id, w])); if (mine !== run) return;
+  course = (await learner.course(profile.course).catch(() => null)) || course; // new assignments appear without signing in again
+  const [list, about, extra] = await Promise.all([learner.allWork(user.email), aboutCard(), extraCard(user.email, course)]), work = Object.fromEntries(list.map(w => [w.id, w])); if (mine !== run) return;
   const rows = course.lessons.map((l, i) => {
     const w = work[l.id], t = total(w), g = grade(t.percent), started = w?.first || w?.heard || w?.speaking;
     const next = !w?.first ? 'watch' : !w.heard ? 'listen' : !spokenDone(w) ? 'speak' : 'result';
@@ -135,8 +140,8 @@ async function home(mine) {
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
   const q = nextQuote();
-  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}<a class="btn ghost" href="#/notes">Lesson notes</a></div>
-    <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>
+  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}${about}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}<a class="btn ghost" href="#/notes">Lesson notes</a></div>
+    <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>${extra}
     <ol class="lessons">${rows.map(r => `<li><a href="#/lesson/${r.l.id}/${r.next}"><span class="num">${r.i + 1}</span><span class="name">${esc(r.l.title)}${r.w?.teacher?.note ? '<em>Wilhelm left you a note</em>' : ''}</span><span class="state ${r.started && !r.g ? 'part' : ''}">${r.state}</span>${chip(r.g)}</a></li>`).join('')}</ol></main>`;
   $('#quote').onclick = e => { if (e.target.id === 'more') { $('#quote').innerHTML = quoteHtml(nextQuote()); $('#more').focus(); } };
 }
@@ -144,11 +149,11 @@ const quoteHtml = q => `<blockquote>${esc(q.text)}</blockquote><figcaption>${q.b
 
 /** The learner's own report on the whole course. It can be read at any time. */
 async function report(mine) {
-  const works = await learner.allWork(user.email), topics = {}, keys = {}, listenKeys = {};
+  const works = await learner.allWork(user.email), did = (await learner.allExtra(user.email)).filter(d => d.first), extras = did.map(d => ({ title: course.extras?.find(x => x.id === d.id)?.title || 'Extra assignment', percent: d.percent })), topics = {}, keys = {}, listenKeys = {};
   await Promise.all(works.map(async w => {
     if (!course.lessons.some(l => l.id === w.id)) return;
     [topics[w.id], keys[w.id], listenKeys[w.id]] = await Promise.all([learner.topic(w.id), w.first && learner.key(w.id), w.heard && learner.listenKey(w.id)]);
   }));
   if (mine !== run) return;
-  app().innerHTML = `${header()}<main class="lesson">${homeLink()}${pageHtml(gather({ student: profile, course, works, topics, keys, listenKeys }))}<p class="go noprint"><button class="btn ghost" onclick="print()">Print or save as PDF</button></p></main>`;
+  app().innerHTML = `${header()}<main class="lesson">${homeLink()}${pageHtml(gather({ student: profile, course, works, topics, keys, listenKeys, extras }))}<p class="go noprint"><button class="btn ghost" onclick="print()">Print or save as PDF</button></p></main>`;
 }

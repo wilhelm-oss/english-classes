@@ -7,25 +7,31 @@ import { googleKey, SCOPE, fillSheet, sheetUrl, sendMail, deleteSignIn } from '.
 import { writingReport, listeningReport, script, speakingChecks, advice } from './lesson.js';
 import { teacherGuide, jump } from './guide.js';
 import { editPage } from './editor.js';
+import { aboutTab } from './about.js';
+import { extraTab, extraResults } from './extra.js';
 import { esc, $, $$, app, toast, day, chip, busy, twoStep, thisPage, explain, LINK_HOURS, linkEnd } from './ui.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const site = () => location.origin + location.pathname;
+let extraDone = []; // results in the extra assignments
+const extrasOf = s => extraDone.filter(x => x.email === s.email);
 let keys, listenKeys, topics, asking = 0, sheetId = null;
 /** Everybody who is in a class. Requests that are still waiting are counted, and shown only on the Learners page. */
 const classList = async () => { const all = await teacher.students(); asking = all.filter(isAsking).length; return all.filter(s => !isAsking(s)); };
 const isAsking = s => !!s.pending && !s.active;
-const load = async () => { keys ??= await teacher.keys(); listenKeys ??= await teacher.listenKeys(); topics ??= Object.fromEntries((await teacher.topics()).map(t => [t.id, t])); };
+const load = async () => { extraDone = (await extraResults()).rows; keys ??= await teacher.keys(); listenKeys ??= await teacher.listenKeys(); topics ??= Object.fromEntries((await teacher.topics()).map(t => [t.id, t])); };
 
 export async function teacherPage(page, id, sub, header) {
-  const tabs = [['learners', 'Learners'], ['results', 'Results'], ['lessons', 'Lessons'], ['guide', 'Guide']];
+  const tabs = [['learners', 'Learners'], ['results', 'Results'], ['lessons', 'Lessons'], ['extra', 'Extra assignments'], ['about', 'About me'], ['guide', 'Guide']];
   const on = page === 'learner' || page === 'work' ? 'results' : page === 'edit' ? 'lessons' : page;
   const live = thisPage(), frame = body => { live(); app().innerHTML = `${header}<nav class="tabs" aria-label="Teacher area">${tabs.map(([k, n]) => `<a href="#/${k}" ${k === on ? 'aria-current="page"' : ''}>${n}${k === 'learners' && asking ? ` <span class="count" aria-label="${asking} waiting">${asking}</span>` : ''}</a>`).join('')}</nav><main class="wide">${body}</main>`; };
   frame('<p class="loading">Loading…</p>');
   if (page === 'guide') { frame(teacherGuide()); return jump(); }
+  if (page === 'about') return aboutTab(frame);
   const [courses, linkedSheet] = await Promise.all([teacher.courses(), teacher.setting('sheet').catch(() => null)]); sheetId = linkedSheet?.fileId;
   if (page === 'lessons') return lessonsTab(frame, courses);
   if (!courses.length) return frame(`<h1>Welcome, Wilhelm</h1><p>Load your lessons first. It takes one minute and you do it only once.</p><p class="go"><a class="btn" href="#/lessons">Load the lessons</a></p>`);
+  if (page === 'extra') return extraTab(frame, courses, id, sub, header, classList);
   if (page === 'edit') { keys = listenKeys = topics = null; return editPage(frame, courses, id, sub); }
   if (page === 'learner') return learnerPage(frame, courses, decodeURIComponent(id));
   if (page === 'results') return resultsTab(frame, courses, id);
@@ -36,12 +42,12 @@ const options = (courses, v) => courses.map(c => `<option value="${c.id}" ${c.id
 
 function progress(s, courses, works) {
   const c = courses.find(x => x.id === s.course), W = works.filter(w => w.email === s.email), n = c ? c.lessons.filter(l => { const w = W.find(x => x.id === l.id); return w && check(w).t.percent != null; }).length : 0;
-  return { n, all: !!c && c.lessons.length > 0 && n === c.lessons.length, text: c ? `${n} of ${c.lessons.length}` : '–', any: W.some(started), of: c?.lessons.length };
+  return { n, all: !!c && c.lessons.length > 0 && n === c.lessons.length, text: c ? `${n} of ${c.lessons.length}` : '–', any: W.some(started) || extrasOf(s).length > 0, of: c?.lessons.length };
 }
 
 /** Send a progress report by email to one learner or to several. Nothing is deleted. */
 function mailProgress(people, courses, works) {
-  const mine = s => works.filter(w => w.email === s.email), go = people.filter(s => s.active !== false && mine(s).some(started)), rest = people.length - go.length;
+  const mine = s => works.filter(w => w.email === s.email), go = people.filter(s => s.active !== false && (mine(s).some(started) || extrasOf(s).length)), rest = people.length - go.length;
   if (!go.length) return toast(people.length === 1 ? 'There is no work to report yet.' : 'Nobody in this group has done an activity yet.', true);
   const one = go.length === 1 ? go[0] : null, box = document.createElement('dialog'); box.className = 'ask';
   box.innerHTML = `<form method="dialog"><h2>${one ? `Email a progress report to ${esc(one.name || one.email)}` : `Email progress reports to ${go.length} learners`}</h2>
@@ -52,7 +58,7 @@ function mailProgress(people, courses, works) {
     <p class="err" role="alert"></p><p class="go"><button type="button" class="btn" id="yes">Send</button> <button class="btn ghost" id="no">Cancel</button></p></form>`;
   document.body.append(box); box.showModal(); box.addEventListener('close', () => box.remove()); addEventListener('hashchange', () => box.close(), { once: true });
   const kind = () => $('[name=kind]:checked', box).value === 'detailed', extra = () => ({ note: $('#note2', box).value.trim(), site: site() }), frame = $('iframe', box);
-  const report = s => gather({ student: s, course: courses.find(c => c.id === s.course) || { name: 'English', lessons: [] }, works: mine(s), topics, keys, listenKeys });
+  const report = s => gather({ student: s, course: courses.find(c => c.id === s.course) || { name: 'English', lessons: [] }, works: mine(s), topics, keys, listenKeys, extras: extrasOf(s) });
   const show = () => { if (!frame.hidden) frame.srcdoc = emailHtml(report(go[0]), kind(), extra()); };
   $('#see', box).onclick = () => { frame.hidden = !frame.hidden; show(); }; $$('[name=kind]', box).forEach(r => (r.onchange = show)); $('#note2', box).onchange = show;
   let working = false; const left = [...go]; box.addEventListener('cancel', e => working && e.preventDefault());
@@ -106,7 +112,7 @@ async function complete(s, courses, works, done) {
     <p class="err" role="alert"></p><p class="go"><button type="button" class="btn danger" id="yes">${mail ? 'Send the report and delete the data' : 'Delete the data'}</button> <button class="btn ghost" id="no">Cancel</button></p></form>`;
   document.body.append(box); box.showModal(); box.addEventListener('close', () => box.remove());
   addEventListener('hashchange', () => box.close(), { once: true });
-  const report = list => gather({ student: s, course, works: list, topics, keys, listenKeys, last: true }), kind = () => box.querySelector('[name=kind]:checked')?.value === 'detailed', frame = $('iframe', box);
+  const report = list => gather({ student: s, course, works: list, topics, keys, listenKeys, last: true, extras: extrasOf(s) }), kind = () => box.querySelector('[name=kind]:checked')?.value === 'detailed', frame = $('iframe', box);
   const show = () => { frame.srcdoc = emailHtml(report(works), kind()); };
   $('#see', box)?.addEventListener('click', () => { frame.hidden = !frame.hidden; show(); }); $$('[name=kind]', box).forEach(r => (r.onchange = show));
   let working = false; box.addEventListener('cancel', e => working && e.preventDefault());

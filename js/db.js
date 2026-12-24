@@ -62,7 +62,7 @@ export const learner = {
   leave: async e => {
     if (!(await read(student(e)))) return; // already gone: only the sign-in is left
     await F.updateDoc(student(e), { active: false, leaving: true });
-    for (const part of ['audio', 'work', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
+    for (const part of ['audio', 'work', 'extra', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
     await F.deleteDoc(student(e));
   },
   dropAudio: (e, name) => F.deleteDoc(F.doc(fs, 'students', e, 'audio', name)),
@@ -71,6 +71,14 @@ export const learner = {
   topic: id => read(F.doc(fs, 'topics', id)),
   key: id => read(F.doc(fs, 'keys', id)),
   listenKey: id => read(F.doc(fs, 'listenKeys', id)),
+  page: id => read(F.doc(fs, 'pages', id)),
+  extra: id => read(F.doc(fs, 'extras', id)),
+  extraKey: id => read(F.doc(fs, 'extraKeys', id)),
+  /** A PDF is kept in pieces, because one record can hold less than 1 MB. */
+  extraPdf: async (id, parts) => { const got = (await Promise.all(Array.from({ length: parts }, (_, n) => read(F.doc(fs, 'extras', id, 'parts', String(n)))))).map(p => p.data.toUint8Array()), out = new Uint8Array(got.reduce((s, x) => s + x.length, 0)); let at = 0; for (const x of got) { out.set(x, at); at += x.length; } return out; },
+  allExtra: e => all(F.collection(fs, 'students', e, 'extra')),
+  extraWork: (e, id) => read(F.doc(fs, 'students', e, 'extra', id)),
+  saveExtra: (e, id, data) => F.setDoc(F.doc(fs, 'students', e, 'extra', id), { ...plain(data), updatedAt: F.serverTimestamp() }, { merge: true }),
   allWork: e => all(F.collection(fs, 'students', e, 'work')),
   work: (e, t) => read(workDoc(e, t)),
   save: (e, t, data) => F.setDoc(workDoc(e, t), { ...plain(data), updatedAt: F.serverTimestamp() }, { merge: true }),
@@ -80,7 +88,32 @@ export const learner = {
   audio: async (e, name) => { const a = await read(F.doc(fs, 'students', e, 'audio', name)); return a && new Blob([a.data.toUint8Array()], { type: a.mime }); },
 };
 
+const PIECE = 900000;
+/** Keep the list of extra assignments of each group in step. Learners read the list with their group. */
+async function listExtra(b, id, x) {
+  for (const c of await all(F.collection(fs, 'courses'))) { const old = c.extras || [], rest = old.filter(e => e.id !== id), row = x?.open && x.courses.includes(c.id) ? { id, title: x.title, due: x.due || '' } : null, at = old.findIndex(e => e.id === id); if (!row && at < 0) continue; const now = [...rest]; if (row) now.splice(at < 0 ? now.length : at, 0, row); b.update(F.doc(fs, 'courses', c.id), { extras: now }); }
+}
 export const teacher = {
+  page: id => read(F.doc(fs, 'pages', id)),
+  savePage: (id, data) => F.setDoc(F.doc(fs, 'pages', id), { ...data, updatedAt: F.serverTimestamp() }),
+  extras: () => all(F.collection(fs, 'extras')),
+  extraKeys: async () => Object.fromEntries((await all(F.collection(fs, 'extraKeys'))).map(k => [k.id, k])),
+  everyExtra: async () => (await F.getDocs(F.collectionGroup(fs, 'extra'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
+  /** Save one extra assignment. A new PDF is stored first, so learners never open half a document. */
+  saveExtra: async (id, x, key, bytes) => {
+    let pdf = x.pdf || null; const old = (await F.getDocs(F.collection(fs, 'extras', id, 'parts'))).docs;
+    if (bytes) { const parts = Math.ceil(bytes.length / PIECE); for (let n = 0; n < parts; n++) await F.setDoc(F.doc(fs, 'extras', id, 'parts', String(n)), { data: F.Bytes.fromUint8Array(bytes.slice(n * PIECE, (n + 1) * PIECE)) }); pdf = { name: pdf.name, size: bytes.length, parts }; }
+    const b = F.writeBatch(fs); b.set(F.doc(fs, 'extras', id), { ...x, pdf }); b.set(F.doc(fs, 'extraKeys', id), key); await listExtra(b, id, x);
+    for (const d of old) if (+d.id >= (pdf?.parts || 0)) b.delete(d.ref);
+    await b.commit(); return pdf;
+  },
+  openExtra: async (x, open) => { const b = F.writeBatch(fs); b.update(F.doc(fs, 'extras', x.id), { open }); await listExtra(b, x.id, { ...x, open }); await b.commit(); },
+  dropExtra: async x => {
+    const b = F.writeBatch(fs); await listExtra(b, x.id, null); b.update(F.doc(fs, 'extras', x.id), { open: false }); await b.commit();
+    for (const d of (await F.getDocs(F.collectionGroup(fs, 'extra'))).docs) if (d.id === x.id) await F.deleteDoc(d.ref);
+    for (const d of (await F.getDocs(F.collection(fs, 'extras', x.id, 'parts'))).docs) await F.deleteDoc(d.ref);
+    await F.deleteDoc(F.doc(fs, 'extraKeys', x.id)); await F.deleteDoc(F.doc(fs, 'extras', x.id));
+  },
   invites: () => all(F.collection(fs, 'invites')),
   saveInvite: (code, data) => F.setDoc(F.doc(fs, 'invites', code), data, { merge: true }),
   dropInvite: code => F.deleteDoc(F.doc(fs, 'invites', code)),
@@ -96,7 +129,7 @@ export const teacher = {
   /** Delete everything the database holds about one learner. The learner's own record goes last, so it can be tried again. */
   removeStudent: async e => {
     await F.updateDoc(student(e), { active: false });
-    for (const part of ['audio', 'work', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
+    for (const part of ['audio', 'work', 'extra', 'consents']) for (const d of (await F.getDocs(F.collection(fs, 'students', e, part))).docs) await F.deleteDoc(d.ref);
   },
   removeRecord: e => F.deleteDoc(student(e)),
   setting: k => read(F.doc(fs, 'settings', k)),
