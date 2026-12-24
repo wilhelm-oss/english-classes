@@ -59,6 +59,32 @@ service cloud.firestore {
         && 'heard' in get(/databases/$(database)/documents/students/$(me())/work/$(topic)).data;
     }
 
+    // the page about the teacher: learners read it when the teacher shows it
+    match /pages/{id} {
+      allow read, write: if isTeacher();
+      allow get: if enrolled() && resource.data.show == true;
+    }
+
+    // ---- extra assignments: only for the groups they are sent to, and only while they are visible ----
+    function myExtra(id) {
+      let x = get(/databases/$(database)/documents/extras/$(id)).data;
+      return x.open == true && myRecord().course in x.courses;
+    }
+    match /extras/{id} {
+      allow read, write: if isTeacher();
+      allow get: if enrolled() && resource.data.open == true && myRecord().course in resource.data.courses;
+      match /parts/{n} {
+        allow read, write: if isTeacher();
+        allow get: if enrolled() && myExtra(id);
+      }
+    }
+    // The answers open only after the learner has handed in.
+    match /extraKeys/{id} {
+      allow read, write: if isTeacher();
+      allow get: if enrolled() && myExtra(id)
+        && 'first' in get(/databases/$(database)/documents/students/$(me())/extra/$(id)).data;
+    }
+
     // links to join a group: whoever has the link can look it up, but nobody can list them
     match /invites/{code} {
       allow get: if true;
@@ -121,6 +147,17 @@ service cloud.firestore {
           && (!('heard' in resource.data) || request.resource.data.heard == resource.data.heard);
       }
 
+      match /extra/{id} {
+        allow read, write: if isTeacher();
+        allow read: if verified() && me() == email;
+        allow delete: if left(email);
+        allow create: if enrolled() && me() == email && myExtra(id) && agreed('basic')
+          && request.resource.data.keys().hasOnly(['first', 'percent', 'updatedAt']);
+        // the first set of answers can never be changed
+        allow update: if enrolled() && me() == email && myExtra(id) && agreed('basic')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['percent', 'updatedAt']);
+      }
+
       match /audio/{name} {
         allow read, delete: if isTeacher();
         // learners can always hear and delete their own recordings; new ones need their yes
@@ -134,6 +171,9 @@ service cloud.firestore {
 
     // the teacher's results page reads everybody's work at once
     match /{path=**}/work/{topic} {
+      allow read: if isTeacher();
+    }
+    match /{path=**}/extra/{id} {
       allow read: if isTeacher();
     }
   }
