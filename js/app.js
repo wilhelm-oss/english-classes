@@ -131,8 +131,8 @@ function noClass() {
 }
 async function home(mine) {
   document.body.dataset.level = course.level;
-  course = (await learner.course(profile.course).catch(() => null)) || course; // new assignments appear without signing in again
-  const [list, about, extra] = await Promise.all([learner.allWork(user.email), aboutCard(), extraCard(user.email, course)]), work = Object.fromEntries(list.map(w => [w.id, w])); if (mine !== run) return;
+  [course, profile] = await Promise.all([learner.course(profile.course).then(c => c || course, () => course), learner.profile(user.email).then(p => p || profile, () => profile)]); // new assignments appear without signing in again
+  const [list, about, extra] = await Promise.all([learner.allWork(user.email), aboutCard(), extraCard(user.email, course, profile)]), work = Object.fromEntries(list.map(w => [w.id, w])); if (mine !== run) return;
   const rows = course.lessons.map((l, i) => {
     const w = work[l.id], t = total(w), g = grade(t.percent), started = w?.first || w?.heard || w?.speaking;
     const next = !w?.first ? 'watch' : !w.heard ? 'listen' : !spokenDone(w) ? 'speak' : 'result';
@@ -149,7 +149,7 @@ const quoteHtml = q => `<blockquote>${esc(q.text)}</blockquote><figcaption>${q.b
 
 /** The learner's own report on the whole course. It can be read at any time. */
 async function report(mine) {
-  const works = await learner.allWork(user.email), did = (await learner.allExtra(user.email)).filter(d => d.first), extras = did.map(d => ({ title: course.extras?.find(x => x.id === d.id)?.title || 'Extra assignment', percent: d.percent })), topics = {}, keys = {}, listenKeys = {};
+  const works = await learner.allWork(user.email), did = (await learner.allExtra(user.email)).filter(d => d.first), extras = did.map(d => ({ title: course.extras?.find(x => x.id === d.id)?.title || profile.extras?.[d.id]?.title || 'Extra assignment', percent: d.percent })), topics = {}, keys = {}, listenKeys = {};
   await Promise.all(works.map(async w => {
     if (!course.lessons.some(l => l.id === w.id)) return;
     [topics[w.id], keys[w.id], listenKeys[w.id]] = await Promise.all([learner.topic(w.id), w.first && learner.key(w.id), w.heard && learner.listenKey(w.id)]);

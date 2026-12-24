@@ -93,6 +93,10 @@ const PIECE = 900000;
 async function listExtra(b, id, x) {
   for (const c of await all(F.collection(fs, 'courses'))) { const old = c.extras || [], rest = old.filter(e => e.id !== id), row = x?.open && x.courses.includes(c.id) ? { id, title: x.title, due: x.due || '' } : null, at = old.findIndex(e => e.id === id); if (!row && at < 0) continue; const now = [...rest]; if (row) now.splice(at < 0 ? now.length : at, 0, row); b.update(F.doc(fs, 'courses', c.id), { extras: now }); }
 }
+/** The same for single learners. The assignment is written in their own record, which only they and the teacher can read. */
+async function listPeople(b, id, x, people) {
+  for (const s of await all(F.collection(fs, 'students'))) { const has = !!s.extras?.[id], want = x && (people ? people.includes(s.email) : has); if (!has && !want) continue; b.update(student(s.email), { ['extras.' + id]: want ? { title: x.title, due: x.due || '', open: !!x.open } : F.deleteField() }); }
+}
 export const teacher = {
   page: id => read(F.doc(fs, 'pages', id)),
   savePage: (id, data) => F.setDoc(F.doc(fs, 'pages', id), { ...data, updatedAt: F.serverTimestamp() }),
@@ -100,16 +104,16 @@ export const teacher = {
   extraKeys: async () => Object.fromEntries((await all(F.collection(fs, 'extraKeys'))).map(k => [k.id, k])),
   everyExtra: async () => (await F.getDocs(F.collectionGroup(fs, 'extra'))).docs.map(d => ({ id: d.id, email: d.ref.parent.parent.id, ...d.data() })),
   /** Save one extra assignment. A new PDF is stored first, so learners never open half a document. */
-  saveExtra: async (id, x, key, bytes) => {
+  saveExtra: async (id, x, key, bytes, people) => {
     let pdf = x.pdf || null; const old = (await F.getDocs(F.collection(fs, 'extras', id, 'parts'))).docs;
     if (bytes) { const parts = Math.ceil(bytes.length / PIECE); for (let n = 0; n < parts; n++) await F.setDoc(F.doc(fs, 'extras', id, 'parts', String(n)), { data: F.Bytes.fromUint8Array(bytes.slice(n * PIECE, (n + 1) * PIECE)) }); pdf = { name: pdf.name, size: bytes.length, parts }; }
-    const b = F.writeBatch(fs); b.set(F.doc(fs, 'extras', id), { ...x, pdf }); b.set(F.doc(fs, 'extraKeys', id), key); await listExtra(b, id, x);
+    const b = F.writeBatch(fs); b.set(F.doc(fs, 'extras', id), { ...x, pdf }); b.set(F.doc(fs, 'extraKeys', id), key); await listExtra(b, id, x); await listPeople(b, id, x, people);
     for (const d of old) if (+d.id >= (pdf?.parts || 0)) b.delete(d.ref);
     await b.commit(); return pdf;
   },
-  openExtra: async (x, open) => { const b = F.writeBatch(fs); b.update(F.doc(fs, 'extras', x.id), { open }); await listExtra(b, x.id, { ...x, open }); await b.commit(); },
+  openExtra: async (x, open) => { const b = F.writeBatch(fs); b.update(F.doc(fs, 'extras', x.id), { open }); await listExtra(b, x.id, { ...x, open }); await listPeople(b, x.id, { ...x, open }); await b.commit(); },
   dropExtra: async x => {
-    const b = F.writeBatch(fs); await listExtra(b, x.id, null); b.update(F.doc(fs, 'extras', x.id), { open: false }); await b.commit();
+    const b = F.writeBatch(fs); await listExtra(b, x.id, null); await listPeople(b, x.id, null); b.update(F.doc(fs, 'extras', x.id), { open: false }); await b.commit();
     for (const d of (await F.getDocs(F.collectionGroup(fs, 'extra'))).docs) if (d.id === x.id) await F.deleteDoc(d.ref);
     for (const d of (await F.getDocs(F.collection(fs, 'extras', x.id, 'parts'))).docs) await F.deleteDoc(d.ref);
     await F.deleteDoc(F.doc(fs, 'extraKeys', x.id)); await F.deleteDoc(F.doc(fs, 'extras', x.id));
