@@ -57,3 +57,4 @@ export function nextQuote() {
   return { text, by, original };
 }
 export const quoteCount = LINES.length;
+export const allQuotes = () => LINES.map(([text, by, original]) => ({ text, by, original }));

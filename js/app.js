@@ -9,7 +9,7 @@ import { learnerGuide } from './guide.js';
 import { notesPage } from './notes.js';
 import { aboutCard, aboutPage, forgetAbout } from './about.js';
 import { extraCard, extraPage, leaveExtra } from './extra.js';
-import { nextQuote } from './quotes.js';
+import { quoteBox } from './quote-box.js';
 import { esc, $, app, toast, explain, brand, chip, busy, newPage, homeLink, linkLive } from './ui.js';
 
 let user, profile, course, run = 0;
@@ -139,13 +139,11 @@ async function home(mine) {
     return { l, i, t, g, w, next, started, state: g ? `${t.percent}%` : started ? (!w.first ? 'Writing to do' : !w.heard ? 'Listening to do' : 'Speaking to do') : 'Not started' };
   });
   const done = rows.filter(r => r.g), avg = done.length ? Math.round(done.reduce((s, r) => s + r.t.percent, 0) / done.length) : null, todo = rows.find(r => r.next !== 'result');
-  const q = nextQuote();
-  app().innerHTML = `${header()}<main><figure class="quote" id="quote">${quoteHtml(q)}</figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}${about}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}<a class="btn ghost" href="#/notes">Lesson notes</a></div>
+  app().innerHTML = `${header()}<main><figure class="quote" id="quote"></figure>${rows.some(r => r.started) ? '' : '<div class="key start"><h3>New here?</h3><p>The guide shows you every step, with pictures. You can open it at any time from the top of the page. <span lang="es">También está en español.</span></p><p><a class="btn sm" href="#/guide">See how it works</a></p></div>'}${about}<div class="hello"><div><h1>Home page <small>All your assignments</small></h1><p>${esc(course.name)}. ${done.length} of ${rows.length} lessons finished${avg != null ? `, average ${avg}%` : ''}.</p></div>${todo ? `<a class="btn" href="#/lesson/${todo.l.id}/${todo.next}">${todo.started ? 'Continue' : 'Start'} lesson ${todo.i + 1}</a>` : ''}${rows.some(r => r.started) ? '<a class="btn ghost" href="#/report">My course report</a>' : ''}<a class="btn ghost" href="#/notes">Lesson notes</a></div>
     <div class="track" role="img" aria-label="${done.length} of ${rows.length} finished"><i style="width:${100 * done.length / rows.length}%"></i></div>${extra}
     <ol class="lessons">${rows.map(r => `<li><a href="#/lesson/${r.l.id}/${r.next}"><span class="num">${r.i + 1}</span><span class="name">${esc(r.l.title)}${r.w?.teacher?.note ? '<em>Wilhelm left you a note</em>' : ''}</span><span class="state ${r.started && !r.g ? 'part' : ''}">${r.state}</span>${chip(r.g)}</a></li>`).join('')}</ol></main>`;
-  $('#quote').onclick = e => { if (e.target.id === 'more') { $('#quote').innerHTML = quoteHtml(nextQuote()); $('#more').focus(); } };
+  quoteBox($('#quote'));
 }
-const quoteHtml = q => `<blockquote>${esc(q.text)}</blockquote><figcaption>${q.by ? `${esc(q.by)}${q.original ? `, <i>${esc(q.original)}</i>` : ''}` : ''} <button type="button" class="link" id="more">Show me another</button></figcaption>`;
 
 /** The learner's own report on the whole course. It can be read at any time. */
 async function report(mine) {
